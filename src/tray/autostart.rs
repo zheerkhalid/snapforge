@@ -12,7 +12,7 @@ const VALUE: &str = "SnapForge";
 
 /// The command line stored in the Run key.
 pub fn command_line() -> String {
-    format!("\"{}\" --tray", exe_path().display())
+    format!("\"{}\" --autostart", exe_path().display())
 }
 
 /// True when the Run value exists.

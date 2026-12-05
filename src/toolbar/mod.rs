@@ -91,6 +91,9 @@ struct Toolbar {
     menu_open: bool,
     /// Files are being dragged over the toolbar (OLE drag and drop).
     dragging: bool,
+    /// Shown because SnapForge was opened: stay fully shown (no auto-hide) until the mouse
+    /// has been over the toolbar once, so the user sees it instead of a thin strip.
+    hold: bool,
 }
 
 impl Drop for Toolbar {
@@ -395,12 +398,28 @@ pub fn create() -> Result<()> {
         moving: false,
         menu_open: false,
         dragging: false,
+        hold: false,
     };
     TB.with(|c| *c.borrow_mut() = Some(tb));
     drop::register(hwnd);
     update_tooltips();
     log::debug!("toolbar created at {},{}", pos.x, pos.y);
     Ok(())
+}
+
+/// Show the toolbar because the user opened SnapForge: slide it fully into view and keep it
+/// there until the mouse has been over it once (auto-hide resumes after that).
+pub fn show_on_open() {
+    let created = with(|tb| {
+        tb.hold = true;
+        tb.outside_since = None;
+        if tb.slide != Slide::Shown {
+            start_slide(tb, false);
+        }
+    });
+    if created.is_some() {
+        show(true);
+    }
 }
 
 pub fn show(visible: bool) {
@@ -597,7 +616,11 @@ fn on_hide_timer() {
         }
         let r = window_rect(tb.hwnd);
         if r.contains(win::cursor_pos()) {
+            tb.hold = false;
             tb.outside_since = None;
+            return;
+        }
+        if tb.hold {
             return;
         }
         let since = *tb.outside_since.get_or_insert_with(Instant::now);

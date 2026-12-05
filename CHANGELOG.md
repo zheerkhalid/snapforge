@@ -4,6 +4,24 @@ All notable changes to SnapForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-05
+
+### Changed
+
+- **The capture toolbar now shows when you open SnapForge**, from the Start menu, a
+  shortcut, or by opening SnapForge again while it is already running. It stays in view
+  until you move the mouse over it once; after that it hides at the top edge as before
+  (if "Always visible" is off).
+
+### Fixed
+
+- The toolbar could slide out of view about a second after SnapForge opened, so it looked
+  as if nothing had started.
+- A toolbar that had been hidden once stayed hidden at every later start.
+- "When started with Windows: show the toolbar / tray only" in Settings was ignored:
+  SnapForge always started in the tray. The start-up entry is updated the next time
+  SnapForge starts with Windows.
+
 ## [0.2.0] - 2026-11-24
 
 ### Added

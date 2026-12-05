@@ -18,6 +18,8 @@ pub struct Cli {
     pub delay: Option<u32>,
     pub open: Vec<PathBuf>,
     pub tray: bool,
+    /// Started by "Start with Windows": the toolbar follows the start-up setting.
+    pub autostart: bool,
     pub show_toolbar: bool,
     pub bench: bool,
     pub bench_child: bool,
@@ -46,6 +48,7 @@ OTHER:
                          .mp4 / .wmv videos or .sfvid projects in the video editor
   --tray                 start in the tray without showing the toolbar
   --toolbar              show the capture toolbar
+  --autostart            used by \"Start with Windows\": follow the start-up setting
   --bench                measure and print the performance budgets
   --settings-dir <dir>   use another settings folder
   --uninstall-cleanup    remove settings, logs and the autostart entry
@@ -98,6 +101,7 @@ pub fn parse(args: &[String]) -> Result<Cli, CliError> {
             }
             "tray" | "minimized" => c.tray = true,
             "toolbar" => c.show_toolbar = true,
+            "autostart" => c.autostart = true,
             "bench" => c.bench = true,
             "bench-child" => c.bench_child = true,
             "uninstall-cleanup" => c.uninstall_cleanup = true,
@@ -248,5 +252,12 @@ mod tests {
         assert!(p("--capture nope").is_err());
         assert!(p("--out").is_err());
         assert!(p("--frobnicate").is_err());
+    }
+
+    #[test]
+    fn autostart_flag() {
+        let c = p("--autostart").expect("parse");
+        assert!(c.autostart && !c.tray && !c.show_toolbar);
+        assert!(!p("").expect("parse").autostart);
     }
 }

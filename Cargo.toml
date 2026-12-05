@@ -1,6 +1,6 @@
 [package]
 name = "snapforge"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 authors = ["Zheer Khalid (https://zheer.dev)"]
 description = "SnapForge - a fast, native Windows screen capture, annotation and recording tool"

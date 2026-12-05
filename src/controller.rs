@@ -135,14 +135,23 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     // A standalone automation run (`--capture` with no instance running) skips the tray UI.
     let standalone_capture = cli.capture.is_some() && !cli.bench_child;
     if !standalone_capture {
-        let show_toolbar = cli.show_toolbar || (!cli.tray && settings::get().toolbar.visible);
-        start_ui(show_toolbar)?;
+        start_ui(false)?;
+        if opens_toolbar(&cli) {
+            toolbar::show_on_open();
+        }
+        if cli.autostart {
+            // Older versions wrote "--tray" into the Run key, which ignored the start-up
+            // choice; rewrite it with the current command line.
+            if let Err(e) = crate::tray::autostart::set_enabled(true) {
+                log::warn!("autostart: {e:#}");
+            }
+        }
     }
     if cli.bench_child {
         with_state(|s| s.quiet_exit = true);
         crate::bench::start_child();
     }
-    handle_cli(&cli, standalone_capture);
+    handle_cli(&cli, standalone_capture, false);
 
     message_loop();
 
@@ -201,7 +210,7 @@ fn stay_running() {
 }
 
 /// Apply the action part of a command line (fresh start or forwarded from another instance).
-fn handle_cli(cli: &Cli, exit_after: bool) {
+fn handle_cli(cli: &Cli, exit_after: bool, forwarded: bool) {
     if !cli.open.is_empty() {
         editor::open_files(cli.open.clone());
     }
@@ -213,9 +222,26 @@ fn handle_cli(cli: &Cli, exit_after: bool) {
             out_path: cli.file.clone(),
             exit_after,
         }));
-    } else if cli.show_toolbar {
-        toolbar::show(true);
+    } else if forwarded && opens_toolbar(cli) {
+        // SnapForge opened again (Start menu, desktop shortcut) while already running.
+        toolbar::show_on_open();
     }
+}
+
+/// Whether this start (or a second launch forwarded to the running instance) should show
+/// the capture toolbar: always when the user opens SnapForge, never for automation runs or
+/// file opens; when started with Windows, as chosen in Settings.
+fn opens_toolbar(cli: &Cli) -> bool {
+    if cli.show_toolbar {
+        return true;
+    }
+    if cli.tray || cli.capture.is_some() || !cli.open.is_empty() || cli.bench || cli.bench_child {
+        return false;
+    }
+    if cli.autostart {
+        return !settings::get().general.start_minimized;
+    }
+    true
 }
 
 // ------------------------------------------------------------------ single instance
@@ -450,7 +476,7 @@ fn execute(cmd: AppCommand) {
         AppCommand::Deliver { image, dest } => deliver_to(image, dest, None, false),
         AppCommand::Notify { title, text, is_error, file } => tray::notify_file(&title, &text, is_error, file),
         AppCommand::ForwardedArgs(args) => match cli::parse(&args) {
-            Ok(c) => handle_cli(&c, false),
+            Ok(c) => handle_cli(&c, false, true),
             Err(e) => log::warn!("forwarded args rejected: {e}"),
         },
         AppCommand::Exit => {
