@@ -8,12 +8,12 @@ All notable changes to SnapForge are listed here. The format follows
 
 ### Changed
 
-- Releases are now built and attested by GitHub Actions: the installer, the portable ZIP
-  and SnapForge.exe on the release page are built from the tagged source by
-  `.github/workflows/release.yml`, and GitHub attests where each file came from
-  (`gh attestation verify <file> --repo zheerkhalid/snapforge`).
-- Updated the user-interface toolkit (egui 0.32) and the other dependencies, so that no
-  dependency has a known security advisory or a withdrawn (yanked) version.
+- Updated dependencies: security fixes. The user-interface toolkit is now egui 0.32, and
+  the other dependencies are updated so that no dependency has a known security advisory
+  or a withdrawn (yanked) version.
+- Release files are built with `cargo build --locked`, so they match the `Cargo.lock` of
+  the tagged source. (The 0.2.2 files were packaged locally and uploaded by hand; the
+  GitHub Actions release workflow is disabled until Actions can run on the account.)
 
 ## [0.2.1] - 2026-12-05
 

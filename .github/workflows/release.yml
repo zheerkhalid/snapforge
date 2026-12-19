@@ -5,13 +5,14 @@ name: Release
 # the tag, uploaded with this workflow's GITHUB_TOKEN (so the uploader is
 # github-actions[bot]). App stores such as Rustyard check both.
 #
-# Release: bump the version in Cargo.toml, add its section to CHANGELOG.md,
-# commit to main, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
-# Re-run for an existing tag: Actions > Release > Run workflow, tag = vX.Y.Z.
+# Disabled for now: GitHub Actions cannot run on this account, so releases are
+# packaged locally (scripts/package.ps1) and published with `gh release create`.
+# Tag pushes no longer start this workflow. To use it once Actions works again,
+# run it by hand (Actions > Release > Run workflow, tag = vX.Y.Z), or restore:
+#   push:
+#     tags: ["v*"]
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
