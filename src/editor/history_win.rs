@@ -566,7 +566,7 @@ fn card(
         let mut item = |ui: &mut Ui, key: &str, action: CardAction| {
             if ui.button(t(key)).clicked() {
                 actions.push(action);
-                ui.close_menu();
+                ui.close();
             }
         };
         item(ui, "history-open", CardAction::Open(pos, false));
@@ -617,7 +617,7 @@ fn thumbnail(img: &crate::common::Image) -> ColorImage {
     let (tw, th) = (small.width as usize, small.height as usize);
     let mut pixels = vec![Color32::TRANSPARENT; tw * th];
     super::texture::swizzle_row(&small.data, &mut pixels);
-    ColorImage { size: [tw, th], pixels }
+    ColorImage::new([tw, th], pixels)
 }
 
 fn load_thumbnail(path: &Path) -> Option<ColorImage> {

@@ -86,7 +86,7 @@ fn thumb_image(img: &crate::common::Image) -> ColorImage {
     let w = ((img.width as u64 * THUMB_H as u64) / img.height.max(1) as u64).max(1) as u32;
     let t = scale_region(img, RectF::new(0.0, 0.0, img.width as f32, img.height as f32), w, THUMB_H);
     let pixels = t.data.chunks_exact(4).map(|p| Color32::from_rgba_premultiplied(p[2], p[1], p[0], p[3])).collect();
-    ColorImage { size: [t.width as usize, t.height as usize], pixels }
+    ColorImage::new([t.width as usize, t.height as usize], pixels)
 }
 
 fn thumbs_worker(path: PathBuf, duration_ms: u64, tx: Sender<Msg>, cancel: Arc<AtomicBool>, wake: impl Fn()) {

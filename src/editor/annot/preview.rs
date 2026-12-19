@@ -36,7 +36,6 @@ fn apply_textures(texs: &mut HashMap<TextureId, Tex>, delta: &egui::TexturesDelt
         let (w, h) = (d.image.width(), d.image.height());
         let px: Vec<Color32> = match &d.image {
             egui::ImageData::Color(c) => c.pixels.clone(),
-            egui::ImageData::Font(f) => f.srgba_pixels(None).collect(),
         };
         match (d.pos, texs.get_mut(id)) {
             (Some([x, y]), Some(t)) => {

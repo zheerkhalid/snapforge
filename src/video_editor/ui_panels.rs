@@ -107,15 +107,15 @@ impl Session {
                 ui.menu_button(t("ve-add-title"), |ui| {
                     if ui.button(t("ve-title-at-start")).clicked() {
                         self.add_title(Anchor::Start);
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.button(t("ve-title-at-playhead")).clicked() {
                         self.add_title(Anchor::Source(0));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.button(t("ve-title-at-end")).clicked() {
                         self.add_title(Anchor::End);
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
                 if ui.button(t("ve-add-zoom")).on_hover_text(t("ve-add-zoom-tip")).clicked() {
@@ -205,7 +205,7 @@ impl Session {
         for tool in TOOLS {
             let label = t(&format!("draw-tool-{}", tool.id()));
             let r =
-                ui.add_enabled(on_video || tool == Tool::Select, egui::SelectableLabel::new(self.tool == tool, label));
+                ui.add_enabled(on_video || tool == Tool::Select, egui::Button::selectable(self.tool == tool, label));
             if r.clicked() {
                 self.tool = tool;
             }

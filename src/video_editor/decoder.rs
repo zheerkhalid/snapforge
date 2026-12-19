@@ -139,7 +139,7 @@ fn to_color_image(img: &crate::common::Image) -> ColorImage {
         img.clone()
     };
     let pixels = img.data.chunks_exact(4).map(|p| Color32::from_rgba_premultiplied(p[2], p[1], p[0], p[3])).collect();
-    ColorImage { size: [img.width as usize, img.height as usize], pixels }
+    ColorImage::new([img.width as usize, img.height as usize], pixels)
 }
 
 fn worker(path: PathBuf, shared: Arc<Shared>, wake: impl Fn()) {

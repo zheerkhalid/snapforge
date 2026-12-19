@@ -329,7 +329,7 @@ impl Session {
             return;
         }
         let typing = ctx.wants_keyboard_input();
-        let popup = ctx.memory(|m| m.any_popup_open());
+        let popup = egui::Popup::is_any_open(ctx);
         let focused = ctx.memory(|m| m.focused().is_some());
         if !typing && !popup && !focused && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter)) {
             self.apply();

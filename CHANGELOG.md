@@ -4,6 +4,17 @@ All notable changes to SnapForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] - 2026-12-19
+
+### Changed
+
+- Releases are now built and attested by GitHub Actions: the installer, the portable ZIP
+  and SnapForge.exe on the release page are built from the tagged source by
+  `.github/workflows/release.yml`, and GitHub attests where each file came from
+  (`gh attestation verify <file> --repo zheerkhalid/snapforge`).
+- Updated the user-interface toolkit (egui 0.32) and the other dependencies, so that no
+  dependency has a known security advisory or a withdrawn (yanked) version.
+
 ## [0.2.1] - 2026-12-05
 
 ### Changed
@@ -126,6 +137,8 @@ First release: screen capture (region, window, freehand, scrolling, fixed size),
 editor with annotations and effects, screen recorder and video editor, pin to screen,
 Capture Text (OCR), screen tools, installer and portable ZIP.
 
+[0.2.2]: https://github.com/zheerkhalid/snapforge/releases/tag/v0.2.2
+[0.2.1]: https://github.com/zheerkhalid/snapforge/releases/tag/v0.2.1
 [0.2.0]: https://github.com/zheerkhalid/snapforge/releases/tag/v0.2.0
 [0.1.3]: https://github.com/zheerkhalid/snapforge/releases/tag/v0.1.3
 [0.1.2]: https://github.com/zheerkhalid/snapforge/releases/tag/v0.1.2

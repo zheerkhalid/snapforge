@@ -68,7 +68,7 @@ pub fn tile_to_color_image(img: &Image, r: TileRect) -> ColorImage {
             }
         });
     }
-    ColorImage { size: [w, h], pixels }
+    ColorImage::new([w, h], pixels)
 }
 
 /// Magnify with nearest-neighbour (crisp pixels above 100%), minify with linear +
@@ -115,7 +115,7 @@ pub fn checker_texture(ctx: &egui::Context, dark: bool) -> TextureHandle {
     } else {
         (Color32::from_gray(255), Color32::from_gray(222))
     };
-    let img = ColorImage { size: [2, 2], pixels: vec![a, b, b, a] };
+    let img = ColorImage::new([2, 2], vec![a, b, b, a]);
     let opts = TextureOptions {
         magnification: egui::TextureFilter::Nearest,
         minification: egui::TextureFilter::Nearest,

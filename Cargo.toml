@@ -1,6 +1,6 @@
 [package]
 name = "snapforge"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 authors = ["Zheer Khalid (https://zheer.dev)"]
 description = "SnapForge - a fast, native Windows screen capture, annotation and recording tool"
@@ -8,7 +8,7 @@ homepage = "https://zheer.dev"
 repository = "https://github.com/zheerkhalid/snapforge"
 license = "MIT"
 build = "build.rs"
-rust-version = "1.80"
+rust-version = "1.89"
 
 [[bin]]
 name = "SnapForge"
@@ -24,14 +24,14 @@ toml = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tiff", "tga", "ico"] }
 webp = { version = "0.3", default-features = false }
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
-eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
 # Needed by `#[windows::core::implement]` (recorder COM callbacks, DirectWrite outline sink); already in the tree.
 windows-core = "0.58"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 pdf-writer = "0.12"
 miniz_oxide = "0.8"
 # .sfcap project files (zip). Deflate via flate2 only (already in the tree for PNG); no zopfli/bzip2/zstd/aes.
-zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Needed by `#[windows::core::implement]` (DirectWrite text renderer / outline sink in src/draw).
 # Animated GIF export in the video editor. Same version `image` already pulls in, so it adds no code.
 gif = "0.14"

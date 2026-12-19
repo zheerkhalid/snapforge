@@ -117,7 +117,7 @@ pub fn palette_panel(ctx: &egui::Context, pal: &Palette, active: Option<Tool>, e
                             };
                             if ui.button(label).clicked() {
                                 out = Some(PaletteAction::SetDefault(tool));
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                     }

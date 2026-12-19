@@ -1,12 +1,20 @@
-# Builds the release EXE, the portable ZIP and (if Inno Setup is installed) SnapForge-Setup.exe.
-# Usage: powershell -ExecutionPolicy Bypass -File scripts\package.ps1
+# Builds the release EXE, the portable ZIP and SnapForge-Setup.exe into .\dist.
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\package.ps1 [-RequireInstaller]
 # Build output is read from CARGO_TARGET_DIR when it is set (otherwise .\target).
+# The same script runs locally and in .github/workflows/release.yml. On GitHub Actions
+# (GITHUB_ACTIONS=true) a missing Inno Setup is an error rather than a warning, and the
+# version and the paths of the release files are written to GITHUB_OUTPUT
+# (`version`, and `assets`: one path per line).
+param([switch]$RequireInstaller)
 $ErrorActionPreference = "Stop"
+$ci = $env:GITHUB_ACTIONS -eq "true"
+if ($ci) { $RequireInstaller = $true }
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 
-cargo build --release
+# --locked: build exactly what Cargo.lock names (the release must match the lock at the tag).
+cargo build --release --locked
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
 $exe = Join-Path $target "release\SnapForge.exe"
@@ -31,15 +39,28 @@ New-Item -ItemType File (Join-Path $stage "portable.flag") | Out-Null
 $zip = Join-Path $dist "SnapForge-$version-portable-x64.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
-Copy-Item $exe (Join-Path $dist "SnapForge.exe") -Force
+$plainExe = Join-Path $dist "SnapForge.exe"
+Copy-Item $exe $plainExe -Force
 
+$setup = Join-Path $dist "SnapForge-Setup.exe"
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($iscc) {
+    Remove-Item $setup -ErrorAction SilentlyContinue
     & $iscc "/DAppVersion=$version" "/DTargetDir=$target" installer\SnapForge.iss
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+} elseif ($RequireInstaller) {
+    throw "Inno Setup 6 not found (choco install innosetup, or winget install JRSoftware.InnoSetup)"
 } else {
     Write-Warning "Inno Setup 6 not found: skipping SnapForge-Setup.exe (winget install JRSoftware.InnoSetup)"
+}
+
+$assets = @($setup, $zip, $plainExe) | Where-Object { Test-Path $_ }
+if ($env:GITHUB_OUTPUT) {
+    # Forward slashes: the paths go into YAML inputs and gh arguments.
+    $lines = @("version=$version", "assets<<EOF") + ($assets | ForEach-Object { $_ -replace '\\', '/' }) + "EOF"
+    # UTF-8 without a BOM (Windows PowerShell's -Encoding utf8 would add one).
+    [IO.File]::AppendAllText($env:GITHUB_OUTPUT, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
 }
 $size = (Get-Item $exe).Length / 1MB
 Write-Host ("SnapForge.exe {0:N2} MB" -f $size)

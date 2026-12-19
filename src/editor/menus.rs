@@ -314,14 +314,14 @@ impl EditorApp {
         let Some(cmd) = self.registry.get(id) else { return };
         if menu_entry(ui, cmd, &self.cmd_state) {
             self.actions.push(cmd.action.clone());
-            ui.close_menu();
+            ui.close();
         }
     }
 
     pub(super) fn menu_bar(&mut self, ctx: &egui::Context) {
         let frame = egui::Frame::new().fill(self.pal.bar).inner_margin(Margin { left: 6, right: 8, top: 3, bottom: 0 });
         egui::TopBottomPanel::top("menubar").frame(frame).show_separator_line(false).show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                 ui.menu_button(t("editor-file"), |ui| self.file_menu(ui));
                 ui.menu_button(t("editor-menu-edit"), |ui| self.edit_menu(ui));
@@ -411,7 +411,7 @@ impl EditorApp {
                         all.push(p.clone());
                     }
                     self.actions.push(Action::OpenRecent(all));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         }
@@ -420,14 +420,14 @@ impl EditorApp {
             let label = tf("editor-recent-open-selected", &[("count", &self.recent_marks.len().to_string())]);
             if ui.add(style::primary_button(label)).clicked() {
                 self.actions.push(Action::OpenRecent(std::mem::take(&mut self.recent_marks)));
-                ui.close_menu();
+                ui.close();
             }
         }
         if !recent.is_empty() {
             ui.separator();
             if ui.button(t("editor-recent-clear")).clicked() {
                 self.actions.push(Action::ClearRecent);
-                ui.close_menu();
+                ui.close();
             }
         }
     }
@@ -454,14 +454,14 @@ impl EditorApp {
                         .clicked()
                     {
                         self.actions.push(Action::RedoMany(i + 1));
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
                 ui.label(RichText::new(format!("●  {}", t("editor-history-current"))).strong());
                 for (i, name) in undo.iter().enumerate() {
                     if ui.button(format!("↶  {name}")).on_hover_text(t("editor-undo")).clicked() {
                         self.actions.push(Action::UndoMany(i + 1));
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
@@ -559,7 +559,7 @@ impl EditorApp {
         let on = self.cmd_state.workspaces;
         if ui.checkbox(&mut on.clone(), t("editor-workspaces-toggle")).clicked() {
             self.actions.push(Action::ToggleWorkspaces);
-            ui.close_menu();
+            ui.close();
         }
         self.item(ui, "view.new_workspace");
         ui.separator();
@@ -716,11 +716,11 @@ impl EditorApp {
                     resp.context_menu(|ui| {
                         if ui.button(t("editor-workspace-rename")).clicked() {
                             self.actions.push(Action::RenameWorkspace(*id));
-                            ui.close_menu();
+                            ui.close();
                         }
                         if ui.add_enabled(list.len() > 1, egui::Button::new(t("editor-workspace-close"))).clicked() {
                             self.actions.push(Action::CloseWorkspace(*id));
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                 }
@@ -826,11 +826,11 @@ impl EditorApp {
         resp.context_menu(|ui| {
             if ui.button(t("editor-close-tab")).clicked() {
                 self.actions.push(Action::Close(id));
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(t("editor-close-saved")).clicked() {
                 self.actions.push(Action::CloseSaved);
-                ui.close_menu();
+                ui.close();
             }
             let ws: Vec<(u64, String)> = if self.cmd_state.workspaces {
                 settings::get().editor_ext.workspaces.iter().map(|w| (w.id, w.name.clone())).collect()
@@ -845,7 +845,7 @@ impl EditorApp {
                                 d.workspace = wid;
                             }
                             self.apply_workspace_filter();
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 });

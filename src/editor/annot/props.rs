@@ -299,7 +299,7 @@ pub fn properties_bar(
                 ] {
                     if ui.add_enabled(targets.len() > 1, egui::Button::new(t(key))).clicked() {
                         action = Some(Act::Align(a));
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
@@ -313,7 +313,7 @@ pub fn properties_bar(
                 ] {
                     if ui.button(t(key)).clicked() {
                         action = Some(Act::Order(o));
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
@@ -528,81 +528,86 @@ fn font_combo(ui: &mut egui::Ui, st: &mut DrawState, family: &mut String, dark: 
         ui.add(egui::Button::new(format!("{shown}  ⏷")).min_size(vec2(150.0, 0.0))).on_hover_text(t("draw-prop-font"));
     let popup_id = ui.make_persistent_id("draw-font-popup");
     if button.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(popup_id));
+        egui::Popup::toggle_id(ui.ctx(), popup_id);
     }
-    egui::popup_below_widget(ui, popup_id, &button, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-        ui.set_min_size(vec2(280.0, 360.0));
-        let Some(list) = st.fonts.families() else {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(t("editor-loading"));
-            });
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-            return;
-        };
-        let filter_id = egui::Id::new("draw-font-filter");
-        let mut filter: String = ui.data_mut(|d| d.get_temp(filter_id).unwrap_or_default());
-        let r = ui.add(egui::TextEdit::singleline(&mut filter).hint_text(t("draw-font-search")).desired_width(240.0));
-        if r.changed() {
-            ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
-        }
-        let f = filter.to_lowercase();
-        let items: Vec<&String> = list.iter().filter(|n| f.is_empty() || n.to_lowercase().contains(&f)).collect();
-        let mut budget = 6u32;
-        let row_h = 28.0;
-        egui::ScrollArea::vertical().id_salt("draw-font-list").max_height(320.0).min_scrolled_height(320.0).show_rows(
-            ui,
-            row_h,
-            items.len(),
-            |ui, range| {
-                for name in &items[range] {
-                    let selected = family.eq_ignore_ascii_case(name);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::click());
-                    if selected || resp.hovered() {
-                        let fill = if selected {
-                            ACCENT.gamma_multiply(0.25)
-                        } else {
-                            ui.visuals().widgets.hovered.weak_bg_fill
-                        };
-                        ui.painter().rect_filled(rect, 4.0, fill);
-                    }
-                    match st.fonts.preview(ui.ctx(), name, dark, &mut budget) {
-                        Some(tex) => {
-                            let ppp = ui.ctx().pixels_per_point();
-                            let size = tex.size_vec2() / ppp;
-                            let size = if size.y > row_h - 2.0 { size * ((row_h - 2.0) / size.y) } else { size };
-                            let size = vec2(size.x.min(rect.width() - 12.0), size.y);
-                            let r = egui::Rect::from_min_size(
-                                egui::pos2(rect.left() + 6.0, rect.center().y - size.y / 2.0),
-                                size,
-                            );
-                            let uv_w = (size.x / (tex.size_vec2().x / ppp)).min(1.0);
-                            ui.painter().image(
-                                tex.id(),
-                                r,
-                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(uv_w, 1.0)),
-                                Color32::WHITE,
-                            );
+    egui::Popup::from_response(&button)
+        .id(popup_id)
+        .open_memory(None)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_size(vec2(280.0, 360.0));
+            let Some(list) = st.fonts.families() else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(t("editor-loading"));
+                });
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            };
+            let filter_id = egui::Id::new("draw-font-filter");
+            let mut filter: String = ui.data_mut(|d| d.get_temp(filter_id).unwrap_or_default());
+            let r =
+                ui.add(egui::TextEdit::singleline(&mut filter).hint_text(t("draw-font-search")).desired_width(240.0));
+            if r.changed() {
+                ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+            }
+            let f = filter.to_lowercase();
+            let items: Vec<&String> = list.iter().filter(|n| f.is_empty() || n.to_lowercase().contains(&f)).collect();
+            let mut budget = 6u32;
+            let row_h = 28.0;
+            egui::ScrollArea::vertical()
+                .id_salt("draw-font-list")
+                .max_height(320.0)
+                .min_scrolled_height(320.0)
+                .show_rows(ui, row_h, items.len(), |ui, range| {
+                    for name in &items[range] {
+                        let selected = family.eq_ignore_ascii_case(name);
+                        let (rect, resp) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::click());
+                        if selected || resp.hovered() {
+                            let fill = if selected {
+                                ACCENT.gamma_multiply(0.25)
+                            } else {
+                                ui.visuals().widgets.hovered.weak_bg_fill
+                            };
+                            ui.painter().rect_filled(rect, 4.0, fill);
                         }
-                        None => {
-                            ui.painter().text(
-                                egui::pos2(rect.left() + 6.0, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                name.as_str(),
-                                egui::FontId::proportional(14.0),
-                                ui.visuals().text_color(),
-                            );
-                            ui.ctx().request_repaint();
+                        match st.fonts.preview(ui.ctx(), name, dark, &mut budget) {
+                            Some(tex) => {
+                                let ppp = ui.ctx().pixels_per_point();
+                                let size = tex.size_vec2() / ppp;
+                                let size = if size.y > row_h - 2.0 { size * ((row_h - 2.0) / size.y) } else { size };
+                                let size = vec2(size.x.min(rect.width() - 12.0), size.y);
+                                let r = egui::Rect::from_min_size(
+                                    egui::pos2(rect.left() + 6.0, rect.center().y - size.y / 2.0),
+                                    size,
+                                );
+                                let uv_w = (size.x / (tex.size_vec2().x / ppp)).min(1.0);
+                                ui.painter().image(
+                                    tex.id(),
+                                    r,
+                                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(uv_w, 1.0)),
+                                    Color32::WHITE,
+                                );
+                            }
+                            None => {
+                                ui.painter().text(
+                                    egui::pos2(rect.left() + 6.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    name.as_str(),
+                                    egui::FontId::proportional(14.0),
+                                    ui.visuals().text_color(),
+                                );
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                        if resp.on_hover_text(name.as_str()).clicked() {
+                            *family = name.to_string();
+                            egui::Popup::close_id(ui.ctx(), popup_id);
                         }
                     }
-                    if resp.on_hover_text(name.as_str()).clicked() {
-                        *family = name.to_string();
-                        ui.memory_mut(|m| m.close_popup());
-                    }
-                }
-            },
-        );
-    });
+                });
+        });
 }
 
 fn kind_options(
@@ -742,7 +747,7 @@ fn kind_options(
                     for e in EMOJIS {
                         if ui.add(egui::Button::new(RichText::new(e).size(20.0)).frame(false)).clicked() {
                             o.emoji = e.to_string();
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 });
@@ -847,7 +852,7 @@ fn presets_menu(ui: &mut egui::Ui, kind: Tool, proto: &mut ToolStyle) {
                 if ui.button(&p.name).on_hover_text(t("draw-preset-apply")).clicked() {
                     proto.style = p.style.clone();
                     proto.options = p.options.clone();
-                    ui.close_menu();
+                    ui.close();
                 }
                 if ui.small_button("✕").on_hover_text(t("draw-preset-delete")).clicked() {
                     let (tool, name) = (p.tool, p.name.clone());
@@ -876,7 +881,7 @@ fn presets_menu(ui: &mut egui::Ui, kind: Tool, proto: &mut ToolStyle) {
                 };
                 settings::update(|s| s.draw.save_preset(preset));
                 ui.data_mut(|d| d.remove::<String>(name_id));
-                ui.close_menu();
+                ui.close();
             }
         });
     })

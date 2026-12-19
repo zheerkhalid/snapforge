@@ -159,6 +159,8 @@ cargo test -- --ignored --test-threads=1  # hardware tests (recording, OCR, live
 powershell -File scripts\package.ps1      # portable ZIP + SnapForge-Setup.exe (Inno Setup 6)
 ```
 
+Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a `v*` tag is pushed: it runs the tests, runs `scripts\package.ps1`, attests the three files and publishes them on the release. Check a download with `gh attestation verify <file> --repo zheerkhalid/snapforge`.
+
 > [!TIP]
 > To run in **portable mode**, create an empty `portable.flag` file next to `SnapForge.exe`. Settings are then stored beside the EXE instead of in `%APPDATA%\SnapForge`. The portable ZIP already includes this file.
 

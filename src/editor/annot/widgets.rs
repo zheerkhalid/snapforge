@@ -91,68 +91,73 @@ pub fn color_box(
     let resp = resp.on_hover_text(format!("{tip}\n{}", t("draw-color-tip")));
     let popup_id = ui.make_persistent_id(("draw-color-popup", salt));
     if resp.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(popup_id));
+        egui::Popup::toggle_id(ui.ctx(), popup_id);
     }
     if resp.secondary_clicked() {
         pick = Some(PickFrom::Screen);
     }
     let presets = crate::settings::get().draw.preset_colors.clone();
     let recent = crate::settings::get().draw.recent_colors.clone();
-    egui::popup_below_widget(ui, popup_id, &resp, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-        ui.set_min_width(236.0);
-        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for row in presets.chunks(8) {
-            ui.horizontal(|ui| {
-                for c in row {
-                    if swatch(ui, *c, 24.0, *c == *color).clicked() {
-                        *color = *c;
-                        changed = true;
+    egui::Popup::from_response(&resp)
+        .id(popup_id)
+        .open_memory(None)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(236.0);
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            for row in presets.chunks(8) {
+                ui.horizontal(|ui| {
+                    for c in row {
+                        if swatch(ui, *c, 24.0, *c == *color).clicked() {
+                            *color = *c;
+                            changed = true;
+                        }
                     }
-                }
-            });
-        }
-        if !recent.is_empty() {
-            ui.label(egui::RichText::new(t("draw-recent-colors")).small().weak());
-            ui.horizontal_wrapped(|ui| {
-                for c in recent.iter().take(16) {
-                    if swatch(ui, *c, 18.0, *c == *color).clicked() {
-                        *color = *c;
-                        changed = true;
+                });
+            }
+            if !recent.is_empty() {
+                ui.label(egui::RichText::new(t("draw-recent-colors")).small().weak());
+                ui.horizontal_wrapped(|ui| {
+                    for c in recent.iter().take(16) {
+                        if swatch(ui, *c, 18.0, *c == *color).clicked() {
+                            *color = *c;
+                            changed = true;
+                        }
                     }
-                }
-            });
-        }
-        ui.separator();
-        let mut cc = c32(*color);
-        if egui::color_picker::color_picker_color32(ui, &mut cc, egui::color_picker::Alpha::OnlyBlend) {
-            *color = from_c32(cc);
-            changed = true;
-        }
-        ui.horizontal(|ui| {
-            let mut hex = color.to_hex();
-            let r = ui.add(egui::TextEdit::singleline(&mut hex).desired_width(84.0).font(egui::TextStyle::Monospace));
-            if r.changed() {
-                if let Some(c) = Color::from_hex(&hex) {
-                    *color = c;
-                    changed = true;
-                }
+                });
             }
-            if ui.button("💧").on_hover_text(t("draw-eyedropper")).clicked() {
-                pick = Some(PickFrom::Canvas);
-                ui.close_menu();
-            }
-            if ui.button("🖥").on_hover_text(t("draw-screen-pick")).clicked() {
-                pick = Some(PickFrom::Screen);
-                ui.close_menu();
-            }
-            if allow_none && ui.button("⊘").on_hover_text(t("draw-no-color")).clicked() {
-                *color = color.with_alpha(0);
+            ui.separator();
+            let mut cc = c32(*color);
+            if egui::color_picker::color_picker_color32(ui, &mut cc, egui::color_picker::Alpha::OnlyBlend) {
+                *color = from_c32(cc);
                 changed = true;
             }
+            ui.horizontal(|ui| {
+                let mut hex = color.to_hex();
+                let r =
+                    ui.add(egui::TextEdit::singleline(&mut hex).desired_width(84.0).font(egui::TextStyle::Monospace));
+                if r.changed() {
+                    if let Some(c) = Color::from_hex(&hex) {
+                        *color = c;
+                        changed = true;
+                    }
+                }
+                if ui.button("💧").on_hover_text(t("draw-eyedropper")).clicked() {
+                    pick = Some(PickFrom::Canvas);
+                    ui.close();
+                }
+                if ui.button("🖥").on_hover_text(t("draw-screen-pick")).clicked() {
+                    pick = Some(PickFrom::Screen);
+                    ui.close();
+                }
+                if allow_none && ui.button("⊘").on_hover_text(t("draw-no-color")).clicked() {
+                    *color = color.with_alpha(0);
+                    changed = true;
+                }
+            });
         });
-    });
     if pick.is_some() {
-        ui.memory_mut(|m| m.close_popup());
+        egui::Popup::close_id(ui.ctx(), popup_id);
     }
     (changed, pick)
 }
