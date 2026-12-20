@@ -5,14 +5,13 @@ name: Release
 # the tag, uploaded with this workflow's GITHUB_TOKEN (so the uploader is
 # github-actions[bot]). App stores such as Rustyard check both.
 #
-# Disabled for now: GitHub Actions cannot run on this account, so releases are
-# packaged locally (scripts/package.ps1) and published with `gh release create`.
-# Tag pushes no longer start this workflow. To use it once Actions works again,
-# run it by hand (Actions > Release > Run workflow, tag = vX.Y.Z), or restore:
-#   push:
-#     tags: ["v*"]
+# Release: bump the version in Cargo.toml, add its section to CHANGELOG.md,
+# commit to main, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+# Re-run for an existing tag: Actions > Release > Run workflow, tag = vX.Y.Z.
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -84,8 +83,9 @@ jobs:
         env:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
+          # The section for this version: "## [X.Y.Z] - date", "## X.Y.Z (date)" or "## X.Y.Z".
           $text = (Get-Content CHANGELOG.md -Raw) -replace "`r`n", "`n"
-          $m = [regex]::Match($text, "(?ms)^## \[$([regex]::Escape($env:VERSION))\][^\n]*\n(.*?)(?=^## \[|\z)")
+          $m = [regex]::Match($text, "(?ms)^## \[?$([regex]::Escape($env:VERSION))\]?(?![\w.-])[^\n]*\n(.*?)(?=^## |\z)")
           if (-not $m.Success -or -not $m.Groups[1].Value.Trim()) { throw "No section for $env:VERSION in CHANGELOG.md" }
           [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.md", $m.Groups[1].Value.Trim() + "`n")
           Get-Content "$env:RUNNER_TEMP\notes.md"
