@@ -324,7 +324,7 @@ pub(crate) fn invert_mask(mask: &mut Mask) {
 fn shadow_of(layer: &Pixmap, color: Color, blur: f32) -> Pixmap {
     let mut sh = layer.clone();
     let c = color.to_skia().premultiply().to_color_u8();
-    for px in sh.data_mut().chunks_exact_mut(4) {
+    for px in sh.data_mut().as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         px[0] = ((c.red() as u32 * a + 127) / 255) as u8;
         px[1] = ((c.green() as u32 * a + 127) / 255) as u8;
@@ -387,7 +387,7 @@ fn sample_bilinear(img: &Image, x: f32, y: f32) -> [u8; 4] {
 /// BGRA image → RGBA pixmap (both premultiplied).
 pub(crate) fn image_to_pixmap(img: &Image) -> Option<Pixmap> {
     let mut pm = Pixmap::new(img.width, img.height)?;
-    for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(img.data.chunks_exact(4)) {
+    for (d, s) in pm.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(img.data.as_chunks::<4>().0) {
         d.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
     }
     Some(pm)
@@ -395,7 +395,7 @@ pub(crate) fn image_to_pixmap(img: &Image) -> Option<Pixmap> {
 
 pub(crate) fn pixmap_to_image(pm: &Pixmap) -> Image {
     let mut data = Vec::with_capacity(pm.data().len());
-    for s in pm.data().chunks_exact(4) {
+    for s in pm.data().as_chunks::<4>().0 {
         data.extend_from_slice(&[s[2], s[1], s[0], s[3]]);
     }
     Image::from_bgra(pm.width(), pm.height(), data)

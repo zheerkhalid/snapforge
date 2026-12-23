@@ -75,6 +75,9 @@ pub(super) struct Toast {
 pub(super) struct ExternalEdit {
     pub doc: DocId,
     pub editor: String,
+    /// Annotations that are part of the pixels the program got (a flattened temporary
+    /// copy): they are removed when its result is loaded, or they would show twice.
+    flattened: Vec<crate::draw::ObjectId>,
     _watcher: FileWatcher,
 }
 
@@ -130,6 +133,8 @@ pub struct EditorApp {
     pub(super) printing: bool,
     /// Document whose effect is being applied on a worker.
     pub(super) applying: Option<DocId>,
+    /// The pixels the running effect started from.
+    applying_base: Option<Arc<Image>>,
     /// Remaining undo (negative: redo) steps while compressed steps decode.
     pub(super) pending_steps: Option<(DocId, isize)>,
     pub(super) paste_key_down: bool,
@@ -212,6 +217,7 @@ impl EditorApp {
             scanning: false,
             printing: false,
             applying: None,
+            applying_base: None,
             pending_steps: None,
             paste_key_down: false,
             cmd_state: CmdState::default(),
@@ -472,9 +478,17 @@ impl EditorApp {
                 self.loading = self.loading.saturating_sub(1);
                 match result {
                     Ok(img) => {
-                        remember_recent(&path);
                         let id = self.tabs.next_id();
-                        self.push_doc(Document::from_file(id, img, path), workspace);
+                        let doc = match crate::caplog::own_file_time(&path) {
+                            Some(when) => {
+                                Document::from_history(id, img, tf("capture-title", &[("time", &when)]), path)
+                            }
+                            None => {
+                                remember_recent(&path);
+                                Document::from_file(id, img, path)
+                            }
+                        };
+                        self.push_doc(doc, workspace);
                         if workspace.is_some() {
                             // Restored workspaces: keep the visible one's first tab active.
                             self.apply_workspace_filter();
@@ -537,7 +551,13 @@ impl EditorApp {
             }
             JobResult::EffectApplied { doc, name, target, result } => {
                 self.applying = None;
+                let base = self.applying_base.take();
                 let Some(d) = self.tabs.get_mut(doc) else { return };
+                if base.is_some_and(|b| !Arc::ptr_eq(&b, &d.image)) {
+                    // Drawn on or pasted into meanwhile: the result would wipe that out.
+                    self.toast(tf("editor-effect-changed", &[("name", &name)]), true);
+                    return;
+                }
                 let ok = match target {
                     EffectTarget::Whole => d.commit_image(&name, result),
                     EffectTarget::Region(r, mask) => {
@@ -560,11 +580,20 @@ impl EditorApp {
             }
             JobResult::Reloaded { doc, path, result } => match result {
                 Ok(img) => {
-                    let editor =
-                        self.external.iter().find(|e| e.doc == doc).map(|e| e.editor.clone()).unwrap_or_default();
+                    let (editor, flattened) = self
+                        .external
+                        .iter()
+                        .find(|e| e.doc == doc)
+                        .map(|e| (e.editor.clone(), e.flattened.clone()))
+                        .unwrap_or_default();
                     if let Some(d) = self.tabs.get_mut(doc) {
                         d.deselect();
-                        d.commit_image(&tf("editor-step-reload", &[("editor", &editor)]), img);
+                        annot::layer::replace_flattened(
+                            d,
+                            &tf("editor-step-reload", &[("editor", &editor)]),
+                            img,
+                            &flattened,
+                        );
                         if d.path.as_deref() == Some(path.as_path()) {
                             let rev = d.revision;
                             d.on_saved(path, rev);
@@ -693,7 +722,7 @@ impl EditorApp {
     }
 
     fn compute_cmd_state(&mut self) {
-        super::set_unsaved_count(self.tabs.docs.iter().filter(|d| d.dirty).count());
+        super::set_unsaved_count(self.tabs.docs.iter().filter(|d| d.has_unsaved()).count());
         let d = self.tabs.active();
         let busy = d.is_some_and(|d| d.busy()) || self.applying.is_some();
         self.cmd_state = CmdState {
@@ -702,7 +731,7 @@ impl EditorApp {
             can_undo: d.is_some_and(|d| d.can_undo()) && !busy,
             can_redo: d.is_some_and(|d| d.can_redo()) && !busy,
             has_path: d.is_some_and(|d| d.path.is_some()),
-            any_dirty: self.tabs.visible().any(|d| d.dirty),
+            any_dirty: self.tabs.visible().any(|d| d.has_unsaved()),
             multiple_docs: self.tabs.visible().count() > 1,
             busy,
             can_continue: d.is_some_and(|d| d.continue_to.is_some()),
@@ -826,7 +855,8 @@ impl EditorApp {
                 }
             }
             Action::SaveAll => {
-                let ids: Vec<DocId> = self.tabs.visible().filter(|d| d.dirty && !d.saving).map(|d| d.id).collect();
+                let ids: Vec<DocId> =
+                    self.tabs.visible().filter(|d| d.has_unsaved() && !d.saving).map(|d| d.id).collect();
                 for id in ids {
                     self.save(id, false, false);
                 }
@@ -839,7 +869,8 @@ impl EditorApp {
             Action::Close(id) => self.request_close(id),
             Action::Discard(id) => self.close_doc(id),
             Action::CloseSaved => {
-                let ids: Vec<DocId> = self.tabs.visible().filter(|d| !d.dirty && !d.saving).map(|d| d.id).collect();
+                let ids: Vec<DocId> =
+                    self.tabs.visible().filter(|d| !d.has_unsaved() && !d.saving).map(|d| d.id).collect();
                 let n = ids.len();
                 for id in ids {
                     self.close_doc(id);
@@ -1145,7 +1176,7 @@ impl EditorApp {
     }
 
     fn request_close(&mut self, id: DocId) {
-        if self.tabs.get_mut(id).is_some_and(|d| d.dirty) {
+        if self.tabs.get_mut(id).is_some_and(|d| d.has_unsaved()) {
             self.show_doc(id);
             self.modal = Some(Modal::ConfirmClose(id));
         } else {
@@ -1184,7 +1215,7 @@ impl EditorApp {
             docs.sort_by_key(|d| d.id != a);
         }
         ToolsContext {
-            files: docs.iter().filter(|d| !d.dirty).filter_map(|d| d.path.clone()).collect(),
+            files: docs.iter().filter(|d| !d.has_unsaved()).filter_map(|d| d.path.clone()).collect(),
             images: docs.iter().map(|d| (d.title.clone(), d.composited())).collect(),
         }
     }
@@ -1306,7 +1337,7 @@ impl EditorApp {
             }
             _ => (d.image.clone(), EffectTarget::Whole),
         };
-        let doc_id = d.id;
+        let (doc_id, base) = (d.id, d.image.clone());
         if def.params.is_some() {
             let on_sel = matches!(target, EffectTarget::Region(..));
             self.effect_dialog = Some(EffectDialog::new(ctx, doc_id, &def, source, on_sel, bg));
@@ -1315,6 +1346,7 @@ impl EditorApp {
             self.toast(tf("editor-effect-unavailable", &[("name", &def.label)]), false);
         } else {
             self.applying = Some(doc_id);
+            self.applying_base = Some(base);
             self.jobs.effect(doc_id, def.label.clone(), source, target, def.apply.clone(), Default::default(), bg);
         }
     }
@@ -1338,6 +1370,7 @@ impl EditorApp {
                     EffectTarget::Whole => d.image.clone(),
                 };
                 self.applying = Some(doc);
+                self.applying_base = Some(d.image.clone());
                 self.jobs.effect(doc, def.label.clone(), source, target, def.apply.clone(), values, background_color());
             }
         }
@@ -1376,6 +1409,8 @@ impl EditorApp {
                 p
             }
         };
+        // Pasted or moved pixels become part of the picture that is saved.
+        d.merge_floating();
         d.saving = true;
         let project = (d.has_annotations() && settings::get().draw.autosave_project).then(|| project_data(d)).flatten();
         let img = d.export_job(false);
@@ -1408,6 +1443,7 @@ impl EditorApp {
                 p
             }
         };
+        d.merge_floating();
         let Some(data) = project_data(d) else { return };
         self.jobs.save_project(id, data, path, d.revision);
     }
@@ -1465,10 +1501,16 @@ impl EditorApp {
             return;
         }
         self.external.retain(|e| e.doc != doc);
+        let flattened = self
+            .tabs
+            .get_mut(doc)
+            .filter(|d| d.path.as_deref() != Some(path.as_path()))
+            .and_then(|d| annot::layer::layer(d).map(|l| l.objects().iter().map(|o| o.id).collect()))
+            .unwrap_or_default();
         let jobs = self.jobs.clone();
         let p = path.clone();
         let watcher = FileWatcher::start(path, move || jobs.send(JobResult::ExternalChanged { doc, path: p.clone() }));
-        self.external.push(ExternalEdit { doc, editor: ed.name.clone(), _watcher: watcher });
+        self.external.push(ExternalEdit { doc, editor: ed.name.clone(), flattened, _watcher: watcher });
         self.toast(tf("editor-edit-with-started", &[("name", &ed.name)]), false);
     }
 
@@ -1786,6 +1828,7 @@ impl EditorApp {
                 if let Some(d) = self.tabs.get_mut(doc) {
                     let source = d.image.clone();
                     self.applying = Some(doc);
+                    self.applying_base = Some(source.clone());
                     let apply: super::effects::ApplyFn = Arc::new(move |img, _, _| run(img));
                     self.jobs.effect(
                         doc,
@@ -1953,7 +1996,7 @@ trait SameFolder {
 
 impl SameFolder for Option<&crate::settings::editor_ext::Workspace> {
     fn is_none_or_same(&self, d: &str) -> bool {
-        self.map_or(true, |w| w.last_folder == d)
+        self.is_none_or(|w| w.last_folder == d)
     }
 }
 

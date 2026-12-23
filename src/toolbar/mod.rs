@@ -140,7 +140,7 @@ fn load_app_icon(size: i32) -> HICON {
     // SAFETY: loads icon resource 1 (MAKEINTRESOURCE(1)) from our own module.
     unsafe {
         let Ok(hinst) = GetModuleHandleW(None) else { return HICON::default() };
-        LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
+        LoadImageW(hinst, crate::common::win::resource_id(1), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
             .map(|h| HICON(h.0))
             .unwrap_or_default()
     }

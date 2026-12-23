@@ -63,6 +63,7 @@ toolbar-menu = Menu
 
 ## Notifications
 notify-saved = Saved to { $path }
+notify-auto-capture-failed = Auto capture could not save the picture: { $error }
 notify-copied = Copied to clipboard
 notify-uploaded = Uploaded: { $url }
 notify-error = Something went wrong: { $error }
@@ -986,6 +987,7 @@ editor-effect-no-params = This effect has no options.
 editor-effect-placeholder = This effect is not available in this build yet.
 editor-effect-unavailable = { $name } is not available in this build yet.
 editor-effect-nochange = { $name } made no change.
+editor-effect-changed = { $name } was not applied because the picture was changed in the meantime. Please apply it again.
 
 ## Tray and toolbar menus (phases 4-5)
 menu-record = Screen Recorder
@@ -1021,6 +1023,7 @@ rec-zoom = Zoom In/Out (F5)
 rec-large-bar = Large Control Bar
 rec-saved = Recording saved to { $path }
 rec-saved-edit = Recording saved to { $path }. Click to open it in the video editor.
+rec-saved-partial = The recording stopped early: { $error }. Everything up to that point was saved to { $path }
 rec-recovered = Recovered an interrupted recording: { $path }
 rec-error-start = Could not start recording: { $error }
 rec-error-finish = Could not finish the recording: { $error }
@@ -1190,7 +1193,7 @@ ve-export-cancelled = Export cancelled
 ve-exported-mp4 = Exported MP4 to { $path } ({ $secs } s)
 ve-exported-gif = Exported GIF to { $path } ({ $secs } s)
 ve-unsaved-title = Unsaved Changes
-ve-unsaved-body = Save the video project before closing?
+ve-unsaved-body = Save the changes to the video project first?
 ve-save = Save
 ve-dont-save = Don't Save
 ve-empty-title = Edit a recording
@@ -1236,8 +1239,8 @@ ve-error-overwrite-source = Choose a different file: the export can't replace th
 fx-round-corners = Round Corners…
 fx-size-zero-tip = 0 keeps the current size
 ## Exit with unsaved pictures
-exit-unsaved-one = One picture in the editor has changes that were not saved. Exit SnapForge and lose them?
-exit-unsaved-many = { $n } pictures in the editor have changes that were not saved. Exit SnapForge and lose them?
+exit-unsaved-one = One open picture or video project has changes that were not saved. Exit SnapForge and lose them?
+exit-unsaved-many = { $n } open pictures or video projects have changes that were not saved. Exit SnapForge and lose them?
 
 ## Hide private details and QR codes
 editor-group-share = Share-ready

@@ -25,7 +25,7 @@ pub fn base64_encode(data: &[u8]) -> String {
 pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     let val = |c: u8| B64.iter().position(|&x| x == c).map(|v| v as u32);
     let bytes: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);

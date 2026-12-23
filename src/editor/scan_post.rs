@@ -37,7 +37,7 @@ fn ink_points(img: &Image) -> Vec<(f32, f32)> {
     for y in 0..h {
         let row = img.row(y);
         let base = (y / f) as usize * bw as usize;
-        for (x, px) in row.chunks_exact(4).enumerate() {
+        for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
             let l = lum(px);
             let m = &mut mins[base + x / f as usize];
             if l < *m {
@@ -133,7 +133,7 @@ pub fn rotate_bilinear(img: &Image, deg: f32, fill: [u8; 4]) -> Image {
     let render = |rows: &mut [u8], first_row: usize| {
         for (r, out_row) in rows.chunks_exact_mut(w * 4).enumerate() {
             let dy = (first_row + r) as f32 - cy;
-            for (dx, out) in out_row.chunks_exact_mut(4).enumerate() {
+            for (dx, out) in out_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let dx = dx as f32 - cx;
                 // Inverse mapping: rotate the destination point back by -deg.
                 let sx = dx * c + dy * s + cx;
@@ -194,7 +194,7 @@ pub fn deskew(img: &Image) -> Image {
 pub fn auto_contrast(img: &Image) -> Image {
     let mut hist = [0u64; 256];
     let mut n = 0u64;
-    for px in img.data.chunks_exact(4) {
+    for px in img.data.as_chunks::<4>().0 {
         let a = px[3] as u32;
         if a == 0 {
             continue;
@@ -232,7 +232,7 @@ pub fn auto_contrast(img: &Image) -> Image {
         *out = (t.powf(gamma) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
     }
     let mut out = img.clone();
-    for px in out.data.chunks_exact_mut(4) {
+    for px in out.data.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         match a {
             0 => {}
@@ -264,7 +264,7 @@ pub fn content_bounds(img: &Image, threshold: u8) -> Rect {
     let mut rows = vec![0u32; h];
     let mut cols = vec![0u32; w];
     for (y, row) in rows.iter_mut().enumerate() {
-        for (x, px) in img.row(y as u32).chunks_exact(4).enumerate() {
+        for (x, px) in img.row(y as u32).as_chunks::<4>().0.iter().enumerate() {
             if lum(px) < threshold {
                 *row += 1;
                 cols[x] += 1;
@@ -367,7 +367,7 @@ mod tests {
     fn rotate_keeps_premultiplied_invariant_and_fills() {
         let img = Image::filled(40, 30, [10, 20, 30, 128]);
         let r = rotate_bilinear(&img, 30.0, [0, 0, 0, 0]);
-        assert!(r.data.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+        assert!(r.data.as_chunks::<4>().0.iter().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
         // A corner is outside the rotated source.
         assert_eq!(r.pixel(0, 0), [0, 0, 0, 0]);
     }
@@ -399,7 +399,7 @@ mod tests {
         }
         let out = auto_contrast(&img);
         let (mut lo, mut hi) = (255u8, 0u8);
-        for px in out.data.chunks_exact(4) {
+        for px in out.data.as_chunks::<4>().0 {
             lo = lo.min(px[0]);
             hi = hi.max(px[0]);
             assert_eq!(px[3], 255);

@@ -216,7 +216,7 @@ mod tests {
     fn bx(kind: &[u8; 4], payload: usize) -> Vec<u8> {
         let mut v = ((payload + 8) as u32).to_be_bytes().to_vec();
         v.extend_from_slice(kind);
-        v.extend(std::iter::repeat(0u8).take(payload));
+        v.extend(std::iter::repeat_n(0u8, payload));
         v
     }
 

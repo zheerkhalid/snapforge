@@ -82,6 +82,9 @@ pub struct Document {
     pub workspace: u64,
     /// The `.sfcap` project this document was opened from or last saved to.
     pub project: Option<PathBuf>,
+    /// The file an unnamed document was read from (a picture of the capture history),
+    /// so opening it again shows this tab. Save never writes to it.
+    pub source: Option<PathBuf>,
     /// Pixels before the live brush stroke in progress.
     live_before: Option<Arc<Image>>,
     /// Bumped whenever the selection changes (statistics refresh).
@@ -151,6 +154,7 @@ impl Document {
             overlay: None,
             workspace: 0,
             project: None,
+            source: None,
             live_before: None,
             selection_version: 0,
         }
@@ -159,6 +163,22 @@ impl Document {
     /// An image loaded from disk: clean, titled after the file.
     pub fn from_file(id: DocId, image: Image, path: PathBuf) -> Self {
         Self::new(id, image, String::new(), Some(path), None)
+    }
+
+    /// A picture of the capture history: nothing to save yet, but unnamed, because its file
+    /// is deleted with the history entry. Save asks for a file.
+    pub fn from_history(id: DocId, image: Image, title: String, source: PathBuf) -> Self {
+        let mut d = Self::new(id, image, title, None, None);
+        d.saved_revision = Some(d.revision);
+        d.refresh_dirty();
+        d.source = Some(source);
+        d
+    }
+
+    /// Closing this document now would lose something: edits, or pasted / moved pixels
+    /// that are still floating.
+    pub fn has_unsaved(&self) -> bool {
+        self.dirty || self.floating.is_some()
     }
 
     pub fn set_history_budget(&mut self, b: Budget) {
@@ -340,14 +360,20 @@ impl Document {
     // ------------------------------------------------------------ undo / redo
 
     pub fn can_undo(&self) -> bool {
-        !self.busy() && (self.history.can_undo() || self.floating.is_some())
+        !self.busy() && !self.live() && (self.history.can_undo() || self.floating.is_some())
     }
     pub fn can_redo(&self) -> bool {
-        !self.busy() && self.history.can_redo() && self.floating.is_none()
+        !self.busy() && !self.live() && self.history.can_redo() && self.floating.is_none()
+    }
+
+    /// A brush stroke is being drawn: its undo step does not exist yet, so stepping
+    /// through the history now would mix it up.
+    fn live(&self) -> bool {
+        self.live_before.is_some()
     }
 
     pub fn undo(&mut self) -> bool {
-        if self.busy() {
+        if self.busy() || self.live() {
             return false;
         }
         if let Some(f) = self.floating.take() {
@@ -375,7 +401,7 @@ impl Document {
     }
 
     pub fn redo(&mut self) -> bool {
-        if self.busy() || self.floating.is_some() {
+        if self.busy() || self.live() || self.floating.is_some() {
             return false;
         }
         match self.history.pop_redo() {
@@ -771,7 +797,7 @@ impl Tabs {
     }
 
     fn shows(&self, d: &Document) -> bool {
-        self.filter.map_or(true, |w| d.workspace == w)
+        self.filter.is_none_or(|w| d.workspace == w)
     }
 
     /// Tabs of the shown workspace, in order.
@@ -803,7 +829,7 @@ impl Tabs {
 
     pub fn active_mut(&mut self) -> Option<&mut Document> {
         let filter = self.filter;
-        self.docs.get_mut(self.active).filter(|d| filter.map_or(true, |w| d.workspace == w))
+        self.docs.get_mut(self.active).filter(|d| filter.is_none_or(|w| d.workspace == w))
     }
 
     pub fn active_id(&self) -> Option<DocId> {
@@ -840,7 +866,10 @@ impl Tabs {
     pub fn find_path(&self, path: &Path) -> Option<DocId> {
         self.docs
             .iter()
-            .find(|d| d.path.as_deref().is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(path.as_os_str())))
+            .find(|d| {
+                let file = d.path.as_deref().or(d.source.as_deref());
+                file.is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
+            })
             .map(|d| d.id)
     }
 }
@@ -952,6 +981,50 @@ mod tests {
         t.push(Document::from_file(id, img(), PathBuf::from(r"C:\Shots\A.png")));
         assert_eq!(t.find_path(Path::new(r"c:\shots\a.PNG")), Some(id));
         assert_eq!(t.find_path(Path::new(r"c:\shots\b.png")), None);
+    }
+
+    #[test]
+    fn a_history_picture_is_never_saved_into_the_history() {
+        let mut t = Tabs::default();
+        let id = t.next_id();
+        let file = PathBuf::from(r"C:\sf\history\cap-1700000000-1.png");
+        t.push(Document::from_history(id, img(), "Capture".into(), file.clone()));
+        let d = t.get_mut(id).expect("doc");
+        assert!(!d.has_unsaved(), "nothing to lose yet");
+        assert_eq!(d.save_target(), SaveTarget::Prompt);
+        assert!(d.apply_image_edit("Edit", |i| Image::filled(i.width, i.height, [9, 9, 9, 255])));
+        assert!(d.has_unsaved());
+        assert_eq!(d.save_target(), SaveTarget::Prompt);
+        assert_eq!(t.find_path(&file), Some(id), "opening it again shows this tab");
+        // Saved elsewhere: the history picture is a separate file again.
+        let rev = t.get_mut(id).expect("doc").revision;
+        t.get_mut(id).expect("doc").on_saved(PathBuf::from(r"C:\Shots\a.png"), rev);
+        assert_eq!(t.find_path(&file), None);
+    }
+
+    #[test]
+    fn floating_pixels_count_as_unsaved() {
+        let mut d = Document::from_file(1, img(), PathBuf::from("a.png"));
+        assert!(!d.has_unsaved());
+        d.paste_floating(Image::filled(1, 1, [1, 2, 3, 255]), 0, 0);
+        assert!(d.has_unsaved(), "a pasted picture would be lost by closing");
+        d.cancel_floating();
+        assert!(!d.has_unsaved());
+    }
+
+    #[test]
+    fn undo_waits_for_the_brush_stroke() {
+        let mut d = Document::from_file(1, img(), PathBuf::from("a.png"));
+        assert!(d.apply_image_edit("Edit", |i| Image::filled(i.width, i.height, [9, 9, 9, 255])));
+        let edited = d.image.clone();
+        d.live_pixels().set_pixel(0, 0, [1, 1, 1, 255]);
+        assert!(!d.can_undo() && !d.undo() && !d.redo());
+        assert!(d.end_live_edit("Stroke"));
+        let stroked = d.image.clone();
+        assert!(d.undo());
+        assert_eq!(*d.image, *edited);
+        assert!(d.redo());
+        assert_eq!(*d.image, *stroked);
     }
 
     #[test]

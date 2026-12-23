@@ -998,7 +998,7 @@ fn date_time(ui: &mut egui::Ui, date: &mut String, time: &mut String) {
 }
 
 fn format_minutes(m: u32) -> String {
-    if m >= 60 && m % 60 == 0 {
+    if m >= 60 && m.is_multiple_of(60) {
         tf("schedule-hours", &[("n", &(m / 60).to_string())])
     } else {
         tf("schedule-minutes", &[("n", &m.to_string())])

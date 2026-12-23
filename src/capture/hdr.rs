@@ -125,7 +125,7 @@ pub fn tonemap_rows<'a>(width: u32, height: u32, rows: impl Fn(u32) -> &'a [u16]
     // Pass 1: frame peak (max channel), in SDR-white units.
     let mut peak = 0.0f32;
     for y in 0..height {
-        for px in rows(y).chunks_exact(4) {
+        for px in rows(y).as_chunks::<4>().0 {
             let m = lut[px[0] as usize].max(lut[px[1] as usize]).max(lut[px[2] as usize]);
             if m > peak && m.is_finite() {
                 peak = m;
@@ -136,7 +136,7 @@ pub fn tonemap_rows<'a>(width: u32, height: u32, rows: impl Fn(u32) -> &'a [u16]
     // Pass 2: map.
     let mut out = Vec::with_capacity(width as usize * height as usize * 4);
     for y in 0..height {
-        for px in rows(y).chunks_exact(4) {
+        for px in rows(y).as_chunks::<4>().0 {
             let rgb =
                 [lut[px[0] as usize] * inv_white, lut[px[1] as usize] * inv_white, lut[px[2] as usize] * inv_white];
             let [r, g, b] = tonemap_pixel(rgb, &curve);

@@ -36,10 +36,23 @@ struct Request {
     reply: mpsc::SyncSender<Reply>,
 }
 
-fn sender() -> Result<Sender<Request>, CaptureError> {
+/// The running worker's queue (`None`: start one on the next job).
+fn slot() -> &'static Mutex<Option<Sender<Request>>> {
     static TX: OnceLock<Mutex<Option<Sender<Request>>>> = OnceLock::new();
-    let slot = TX.get_or_init(|| Mutex::new(None));
-    let mut g = slot.lock().map_err(|_| CaptureError::Failed("capture worker lock poisoned".into()))?;
+    TX.get_or_init(|| Mutex::new(None))
+}
+
+/// Give up on a hung or dead worker, so the next capture gets a new one instead of waiting
+/// for the same hang. The old thread ends by itself if its job ever returns.
+fn abandon_worker() {
+    if let Ok(mut g) = slot().lock() {
+        *g = None;
+    }
+    DXGI_WARM.store(false, Ordering::Release);
+}
+
+fn sender() -> Result<Sender<Request>, CaptureError> {
+    let mut g = slot().lock().map_err(|_| CaptureError::Failed("capture worker lock poisoned".into()))?;
     if let Some(tx) = g.as_ref() {
         return Ok(tx.clone());
     }
@@ -54,12 +67,25 @@ fn sender() -> Result<Sender<Request>, CaptureError> {
 }
 
 fn call(job: Job) -> Reply {
+    call_within(job, JOB_TIMEOUT)
+}
+
+fn call_within(job: Job, limit: Duration) -> Reply {
     let (rtx, rrx) = mpsc::sync_channel(1);
-    sender()?.send(Request { job, reply: rtx }).map_err(|_| CaptureError::Failed("capture worker stopped".into()))?;
-    match rrx.recv_timeout(JOB_TIMEOUT) {
+    if sender()?.send(Request { job, reply: rtx }).is_err() {
+        abandon_worker();
+        return Err(CaptureError::Failed("capture worker stopped".into()));
+    }
+    match rrx.recv_timeout(limit) {
         Ok(r) => r,
-        Err(RecvTimeoutError::Timeout) => Err(CaptureError::Failed("capture worker timed out".into())),
-        Err(RecvTimeoutError::Disconnected) => Err(CaptureError::Failed("capture worker failed".into())),
+        Err(e) => {
+            log::error!("capture worker did not answer ({e}); starting a new one for the next capture");
+            abandon_worker();
+            Err(CaptureError::Failed(match e {
+                RecvTimeoutError::Timeout => "capture worker timed out".into(),
+                RecvTimeoutError::Disconnected => "capture worker failed".into(),
+            }))
+        }
     }
 }
 
@@ -209,9 +235,33 @@ fn run(rx: Receiver<Request>) {
         let _ = req.reply.try_send(reply);
     }
     state.release();
+    DXGI_WARM.store(false, Ordering::Release);
     drop(state);
     if inited {
         // SAFETY: balances the successful RoInitialize above; all objects are dropped.
         unsafe { windows::Win32::System::WinRT::RoUninitialize() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No real worker and no screen: the queue's other end is simply never read.
+    #[test]
+    fn a_hung_worker_is_replaced() {
+        let (tx, hung) = mpsc::channel::<Request>();
+        *slot().lock().expect("slot") = Some(tx);
+        DXGI_WARM.store(true, Ordering::Release);
+        assert!(call_within(Job::Release, Duration::from_millis(20)).is_err());
+        assert!(slot().lock().expect("slot").is_none(), "the next capture starts a new worker");
+        assert!(!dxgi_is_warm());
+        drop(hung);
+        // A worker that died is replaced as well.
+        let (tx, dead) = mpsc::channel::<Request>();
+        drop(dead);
+        *slot().lock().expect("slot") = Some(tx);
+        assert!(call_within(Job::Release, Duration::from_millis(20)).is_err());
+        assert!(slot().lock().expect("slot").is_none());
     }
 }

@@ -1133,7 +1133,7 @@ pub fn run(
             live.dropped.fetch_add(current - k, Ordering::Relaxed);
             k = current;
         }
-        if k % 30 == 0 {
+        if k.is_multiple_of(30) {
             log::debug!("recorder: video frame {k} (media {} ms)", media / 10_000);
         }
         let region = current_region(&p, &live);
@@ -1166,11 +1166,12 @@ pub fn run(
             Err(e) => {
                 errors += 1;
                 live.dropped.fetch_add(1, Ordering::Relaxed);
-                if errors == 1 || errors % 100 == 0 {
+                if errors == 1 || errors.is_multiple_of(100) {
                     log::warn!("recorder: frame {k}: {e:#}");
                 }
                 if errors > 300 {
-                    log::error!("recorder: too many video errors; stopping video");
+                    log::error!("recorder: too many video errors; stopping");
+                    super::fail(format!("{e:#}"));
                     break;
                 }
             }

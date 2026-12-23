@@ -132,7 +132,7 @@ pub fn copy_text(text: &str) -> Result<()> {
 pub fn paste_text() -> Option<String> {
     let _g = OpenGuard::open().ok()?;
     let b = get_bytes(CF_UNICODETEXT)?;
-    let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
     Some(crate::common::win::from_wide(&units))
 }
 

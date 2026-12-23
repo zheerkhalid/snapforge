@@ -44,7 +44,7 @@ pub(crate) fn test_image(w: u32, h: u32) -> Image {
 }
 
 fn is_valid_premul(img: &Image) -> bool {
-    img.data.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3])
+    img.data.as_chunks::<4>().0.iter().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3])
 }
 
 // ------------------------------------------------------------------ geometry
@@ -84,7 +84,7 @@ fn resize_quality() {
         for (w, h) in [(10, 7), (80, 51), (37, 50)] {
             let out = resize_to(&flat, w, h, f);
             assert_eq!((out.width, out.height), (w, h));
-            assert!(out.data.chunks_exact(4).all(|p| p == [10, 120, 200, 255]), "{f:?} {w}x{h}");
+            assert!(out.data.as_chunks::<4>().0.iter().all(|p| *p == [10, 120, 200, 255]), "{f:?} {w}x{h}");
         }
     }
     // 2x2 checker of 2px blocks downscaled 2x with bilinear averages each block exactly.
@@ -97,7 +97,7 @@ fn resize_quality() {
     }
     // Downscaling preserves the mean brightness and keeps the pattern's phase.
     let half = resize_to(&img, 4, 4, ResampleFilter::Bilinear);
-    let mean = half.data.chunks_exact(4).map(|p| p[0] as u32).sum::<u32>() / 16;
+    let mean = half.data.as_chunks::<4>().0.iter().map(|p| p[0] as u32).sum::<u32>() / 16;
     assert!((115..=125).contains(&mean), "{mean}");
     assert!(half.pixel(0, 0)[0] > half.pixel(1, 0)[0]);
     // Nearest 2x upscale duplicates pixels.
@@ -160,7 +160,7 @@ fn rotate_any_angle() {
     // Centre is solid, corners are transparent, edges anti-aliased.
     assert_eq!(out.pixel(out.width / 2, out.height / 2), [0, 0, 255, 255]);
     assert_eq!(out.pixel(0, 0), [0, 0, 0, 0]);
-    assert!(out.data.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255));
+    assert!(out.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0 && p[3] < 255));
     assert!(is_valid_premul(&out));
     let filled = rotate(&img, &RotateParams { angle: 30.0, fill: Color::WHITE });
     assert_eq!(filled.pixel(0, 0), [255, 255, 255, 255]);
@@ -537,7 +537,7 @@ fn effect_dimensions_and_determinism() {
         160,
         100,
     );
-    let marked = tiled.data.chunks_exact(4).filter(|p| *p == [0, 0, 255, 255]).count();
+    let marked = tiled.data.as_chunks::<4>().0.iter().filter(|p| **p == [0, 0, 255, 255]).count();
     assert!(marked > 500, "{marked}");
 
     let oil = run("oil_paint", &|i| oil_paint(i, &OilPaintParams::default()), 160, 100);
@@ -586,7 +586,7 @@ fn oil_paint_matches_naive_kuwahara() {
 fn text_and_caption() {
     let t = render_text("Hello, SnapForge", "Segoe UI", 20, Color::BLACK, 0);
     assert!(t.width > 60 && t.height >= 20 && t.height < 40, "{}x{}", t.width, t.height);
-    assert!(t.data.chunks_exact(4).any(|p| p[3] == 255));
+    assert!(t.data.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
     assert!(is_valid_premul(&t));
     assert!(render_text("", "Segoe UI", 20, Color::BLACK, 0).is_empty());
     // Wrapping at a narrow width makes more lines, never wider than asked.

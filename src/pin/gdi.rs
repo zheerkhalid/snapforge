@@ -166,14 +166,14 @@ pub fn text_mask(text: &str, px: i32, bold: bool) -> Option<Mask> {
         SelectObject(dib.dc, old);
         let _ = DeleteObject(f);
     }
-    let data = dib.bytes().chunks_exact(4).map(|p| p[1]).collect();
+    let data = dib.bytes().as_chunks::<4>().0.iter().map(|p| p[1]).collect();
     Some(Mask { w: w as u32, h: h as u32, data })
 }
 
 /// Colorize a mask: straight `bgr` color, alpha = coverage × `alpha` / 255, premultiplied.
 pub fn colorize(mask: &Mask, bgr: [u8; 3], alpha: u8) -> Image {
     let mut img = Image::new(mask.w, mask.h);
-    for (px, &c) in img.data.chunks_exact_mut(4).zip(&mask.data) {
+    for (px, &c) in img.data.as_chunks_mut::<4>().0.iter_mut().zip(&mask.data) {
         let a = (c as u32 * alpha as u32 + 127) / 255;
         if a == 0 {
             continue;

@@ -184,7 +184,7 @@ impl Track {
         if at > end + SNAP_TOLERANCE {
             let gap = (at - end) as usize;
             self.padded += gap as u64;
-            self.buf.extend(std::iter::repeat([0.0; 2]).take(gap));
+            self.buf.extend(std::iter::repeat_n([0.0; 2], gap));
         } else if at < end - SNAP_TOLERANCE {
             let overlap = ((end - at) as usize).min(frames.len());
             self.dropped += overlap as u64;

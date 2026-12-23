@@ -183,7 +183,10 @@ pub(super) struct Session {
     pub export_dialog: Option<ExportDialog>,
     still: Option<Receiver<Result<String, String>>>,
     pub status: Option<Status>,
+    /// The "save changes?" question is open (closing, or opening `open_next`).
     pub confirm_close: bool,
+    /// The file to open once that question is answered.
+    open_next: Option<PathBuf>,
     pub close: bool,
     pub builder: ViewportBuilder,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -245,6 +248,7 @@ impl Session {
             still: None,
             status: None,
             confirm_close: false,
+            open_next: None,
             close: false,
             builder,
             wake: None,
@@ -277,6 +281,31 @@ impl Session {
     // -----------------------------------------------------------------------------------------
     // Opening
     // -----------------------------------------------------------------------------------------
+
+    /// Open another file, asking first when the current project has unsaved changes.
+    pub fn request_open(&mut self, path: PathBuf) {
+        if self.is_dirty() {
+            self.open_next = Some(path);
+            self.confirm_close = true;
+        } else {
+            self.open_path(path);
+        }
+    }
+
+    /// The question about unsaved changes was answered with Save or Don't Save.
+    pub fn leave_project(&mut self) {
+        self.confirm_close = false;
+        match self.open_next.take() {
+            Some(p) => self.open_path(p),
+            None => self.close = true,
+        }
+    }
+
+    /// It was answered with Cancel (or saving did not work).
+    pub fn stay_in_project(&mut self) {
+        self.confirm_close = false;
+        self.open_next = None;
+    }
 
     /// Open a video or `.sfvid` project (probing runs on a worker thread).
     pub fn open_path(&mut self, path: PathBuf) {
@@ -396,7 +425,7 @@ impl Session {
             }
         }
         if let Some(e) = self.decoder.as_ref().and_then(|d| d.error()) {
-            if self.status.as_ref().map_or(true, |s| s.text != e) && self.frame_tex.is_none() {
+            if self.status.as_ref().is_none_or(|s| s.text != e) && self.frame_tex.is_none() {
                 self.set_status(e, true);
             }
         }
@@ -694,7 +723,7 @@ impl Session {
             Filter::new(t("ve-filter-project"), &[project::EXTENSION]),
         ];
         if let Some(p) = dialogs::open_file(owner_hwnd(), folder.as_deref(), &filters) {
-            self.open_path(p);
+            self.request_open(p);
         }
     }
 
@@ -770,7 +799,7 @@ impl Session {
         let Some(path) = dialogs::save_file(owner_hwnd(), self.folder().as_deref(), &name, &filter, ext) else {
             return;
         };
-        if path == src.path {
+        if same_file(&path, &src.path) {
             self.set_status(t("ve-error-overwrite-source"), true);
             return;
         }
@@ -940,7 +969,7 @@ impl Session {
         // Files dropped on the window.
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone())) {
             if dialogs::is_video(&p) || dialogs::is_project(&p) {
-                self.open_path(p);
+                self.request_open(p);
             }
         }
         self.tick_playback(ctx);
@@ -966,6 +995,7 @@ impl Session {
 
     /// Close requested (title bar or menu). Asks when there are unsaved changes.
     pub fn request_close(&mut self) {
+        self.open_next = None;
         if self.is_dirty() {
             self.confirm_close = true;
         } else {
@@ -987,6 +1017,12 @@ impl Session {
 // Hosting
 // ---------------------------------------------------------------------------------------------
 
+/// Both paths lead to the same existing file (another spelling, letter case, a link).
+fn same_file(a: &Path, b: &Path) -> bool {
+    a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+        || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 #[derive(Default)]
 pub(super) struct Inner {
     pub session: Option<Session>,
@@ -1002,7 +1038,7 @@ impl Inner {
         };
         s.ensure_wake(ctx);
         if let Some(p) = self.pending_open.take() {
-            s.open_path(p);
+            s.request_open(p);
         }
         if class == ViewportClass::Embedded {
             let mut open = true;
@@ -1023,6 +1059,7 @@ impl Inner {
             }
             s.frame(ctx);
         }
+        crate::editor::set_unsaved_video(s.is_dirty() && !s.close);
         if s.close {
             s.shutdown();
             self.session = None;
@@ -1031,5 +1068,58 @@ impl Inner {
             }
             ctx.request_repaint_of(ViewportId::ROOT);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(dirty: bool) -> Session {
+        let mut s = Session::new();
+        let info = MediaInfo {
+            duration_ms: 5_000,
+            width: 320,
+            height: 240,
+            frame_rate: mf::FrameRate::new(30, 1),
+            has_audio: false,
+        };
+        s.source = Some(Source { path: PathBuf::from(r"C:\v\a.mp4"), info });
+        s.edit = EditState::new(5_000);
+        s.saved = s.edit.clone();
+        if dirty {
+            s.edit.titles.push(TitleCard::default());
+        }
+        s
+    }
+
+    #[test]
+    fn opening_another_video_asks_before_dropping_changes() {
+        let next = PathBuf::from(r"C:\sf-missing\b.mp4");
+        let mut s = session(true);
+        s.request_open(next.clone());
+        assert!(s.confirm_close && !s.is_loading(), "the changed project must stay until the user decides");
+        // Cancel: nothing happens, and a later close does not open the other file.
+        s.stay_in_project();
+        assert!(s.is_dirty() && !s.is_loading() && !s.close);
+        s.request_close();
+        assert!(s.confirm_close && s.open_next.is_none());
+        s.leave_project();
+        assert!(s.close);
+        // Don't save: the other file is opened, the window stays.
+        let mut s = session(true);
+        s.request_open(next.clone());
+        s.leave_project();
+        assert!(s.is_loading() && !s.close && !s.confirm_close);
+        // Nothing changed: no question.
+        let mut s = session(false);
+        s.request_open(next);
+        assert!(s.is_loading() && !s.confirm_close);
+    }
+
+    #[test]
+    fn the_source_is_recognized_in_any_spelling() {
+        assert!(same_file(Path::new(r"C:\V\Clip.MP4"), Path::new(r"c:\v\clip.mp4")));
+        assert!(!same_file(Path::new(r"C:\v\a.mp4"), Path::new(r"C:\v\b.mp4")));
     }
 }

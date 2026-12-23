@@ -220,6 +220,34 @@ fn sfcap_roundtrip_through_the_editor_document() {
 }
 
 #[test]
+fn a_reloaded_flattened_copy_replaces_its_annotations() {
+    let mut d = doc();
+    let orig = (*d.image).clone();
+    assert!(layer::edit(&mut d, "Rect", |objs| {
+        objs.push(rect_object(1, 1.0));
+        true
+    }));
+    let sent = ids(&d);
+    let mut edited = (*d.composited()).clone();
+    edited.set_pixel(5, 5, [0, 0, 255, 255]);
+    // Drawn after the picture was sent to the other program: not part of its result.
+    assert!(layer::edit(&mut d, "Rect", |objs| {
+        objs.push(rect_object(2, 20.0));
+        true
+    }));
+    assert!(layer::replace_flattened(&mut d, "Reload", edited.clone(), &sent));
+    assert_eq!(*d.image, edited);
+    assert_eq!(ids(&d), [2], "the flattened annotation must not be drawn a second time");
+    // One undo takes both back.
+    d.step_many(1);
+    assert_eq!(*d.image, orig);
+    assert_eq!(ids(&d), [1, 2]);
+    d.step_many(-1);
+    assert_eq!(*d.image, edited);
+    assert_eq!(ids(&d), [2]);
+}
+
+#[test]
 fn draw_tool_commands_have_fkeys_and_tab() {
     let effects = full_registry();
     let mut tools = annot::draw_tools();

@@ -54,7 +54,7 @@ fn checker(buf: &mut [u8], stride: usize, x0: usize, y0: usize, w: usize, h: usi
     for y in 0..h {
         let row = &mut buf[(y0 + y) * stride * 4..];
         for x in 0..w {
-            let c = if ((x / cell) + (y / cell)) % 2 == 0 { CHECK_A } else { CHECK_B };
+            let c = if ((x / cell) + (y / cell)).is_multiple_of(2) { CHECK_A } else { CHECK_B };
             let i = (x0 + x) * 4;
             row[i..i + 4].copy_from_slice(&c);
         }

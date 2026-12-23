@@ -140,7 +140,7 @@ fn wma_type(kbps: u32) -> Result<IMFMediaType> {
                 continue;
             }
             let score = (bps - kbps as i64).abs() + if rate == 48_000 { 0 } else { 1000 };
-            if best.as_ref().map_or(true, |(s, _)| score < *s) {
+            if best.as_ref().is_none_or(|(s, _)| score < *s) {
                 best = Some((score, t));
             }
         }

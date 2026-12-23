@@ -317,7 +317,7 @@ impl Stepper {
                 match self.method {
                     Method::Wheel => {
                         // A short step means the end of the page: don't learn from it.
-                        let full = hint.map_or(true, |h| px as f64 >= 0.6 * h as f64);
+                        let full = hint.is_none_or(|h| px as f64 >= 0.6 * h as f64);
                         if full {
                             self.ppn = Some(px as f64 / self.last_notches.max(1) as f64);
                             self.undo_notches += self.last_notches;

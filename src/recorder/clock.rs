@@ -84,7 +84,7 @@ impl MediaClock {
             return None;
         }
         for &(from, to) in &self.pauses {
-            if t >= from && to.map_or(true, |to| t < to) {
+            if t >= from && to.is_none_or(|to| t < to) {
                 return None;
             }
         }

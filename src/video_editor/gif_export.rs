@@ -111,9 +111,16 @@ fn diff_rect(a: &Image, b: &Image) -> Option<(u32, u32, u32, u32)> {
         if ra == rb {
             continue;
         }
-        let first = ra.chunks_exact(4).zip(rb.chunks_exact(4)).position(|(p, q)| p != q).unwrap_or(0);
-        let last =
-            w - 1 - ra.chunks_exact(4).rev().zip(rb.chunks_exact(4).rev()).position(|(p, q)| p != q).unwrap_or(0);
+        let first = ra.as_chunks::<4>().0.iter().zip(rb.as_chunks::<4>().0).position(|(p, q)| p != q).unwrap_or(0);
+        let last = w
+            - 1
+            - ra.as_chunks::<4>()
+                .0
+                .iter()
+                .rev()
+                .zip(rb.as_chunks::<4>().0.iter().rev())
+                .position(|(p, q)| p != q)
+                .unwrap_or(0);
         l = l.min(first);
         r = r.max(last);
         t = t.min(y);
@@ -160,7 +167,7 @@ impl<'a> Nearest<'a> {
 /// Palette-map `img`. With `prev` (same size), pixels equal to it become transparent.
 pub fn quantize(img: &Image, prev: Option<&Image>, dither: bool) -> Quantized {
     let (w, h) = (img.width as usize, img.height as usize);
-    let keep = |i: usize| prev.map_or(true, |p| p.data[i * 4..i * 4 + 4] != img.data[i * 4..i * 4 + 4]);
+    let keep = |i: usize| prev.is_none_or(|p| p.data[i * 4..i * 4 + 4] != img.data[i * 4..i * 4 + 4]);
     let colors = if prev.is_some() { 255 } else { 256 };
     let mut pal = crate::effects::build_palette(img, colors); // BGR
     if pal.is_empty() {

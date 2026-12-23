@@ -95,7 +95,7 @@ fn backdrop(w: u32, h: u32, b: Backdrop) -> Image {
             let wu = w as usize;
             let span = (w + h).saturating_sub(2).max(1) as f32;
             par_rows(&mut out.data, wu * 4, |y0, band| {
-                for (i, px) in band.chunks_exact_mut(4).enumerate() {
+                for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     let (x, y) = (i % wu, y0 + i / wu);
                     let t = (x + y) as f32 / span;
                     // A little ordered noise hides 8-bit banding on large canvases.
@@ -131,7 +131,7 @@ fn shadow(dst: &mut Image, src: &Image, x: i32, y: i32, blur: f32, strength: u8)
     // 100 % strength is a 70 % black shadow at its darkest.
     let k = strength as u32 * 178 / 100;
     par_rows(&mut dst.data, w * 4, |y0, band| {
-        for (i, px) in band.chunks_exact_mut(4).enumerate() {
+        for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let a = alpha[y0 * w + i] as u32 * k / 255;
             if a == 0 {
                 continue;

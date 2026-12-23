@@ -96,7 +96,7 @@ pub fn render_text(text: &str, font_h: i32) -> Option<Mask> {
                     let _ = TextOutW(dc, 0, 0, &wtext);
                     let _ = GdiFlush();
                     let px = std::slice::from_raw_parts(bits as *const u8, (tw * th * 4) as usize);
-                    let data = px.chunks_exact(4).map(|p| p[0].max(p[1]).max(p[2])).collect();
+                    let data = px.as_chunks::<4>().0.iter().map(|p| p[0].max(p[1]).max(p[2])).collect();
                     SelectObject(dc, old_bmp);
                     let _ = DeleteObject(bmp);
                     Some(Mask { w: tw as u32, h: th as u32, data })

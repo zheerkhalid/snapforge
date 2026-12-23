@@ -63,7 +63,9 @@ pub fn texts(codes: &[Code]) -> Vec<String> {
 
 fn luma_over_white(img: &Image) -> Vec<u8> {
     img.data
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             // Premultiplied BGRA over white, then Rec. 601 luma.
             let ia = 255 - p[3] as u32;
@@ -193,7 +195,7 @@ pub(crate) mod tests {
         // Noise must not panic or invent codes.
         let mut noise = Image::new(160, 120);
         let mut s = 12345u32;
-        for px in noise.data.chunks_exact_mut(4) {
+        for px in noise.data.as_chunks_mut::<4>().0 {
             s = s.wrapping_mul(1664525).wrapping_add(1013904223);
             let v = (s >> 24) as u8;
             px.copy_from_slice(&[v, v, v, 255]);

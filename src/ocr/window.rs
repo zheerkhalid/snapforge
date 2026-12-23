@@ -194,7 +194,7 @@ fn register() {
             hInstance: hinst.into(),
             lpszClassName: pcwstr(&class),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hIcon: LoadIconW(hinst, PCWSTR(1 as *const u16)).unwrap_or_default(),
+            hIcon: LoadIconW(hinst, crate::common::win::resource_id(1)).unwrap_or_default(),
             hbrBackground: GetSysColorBrush(COLOR_WINDOW),
             ..Default::default()
         };

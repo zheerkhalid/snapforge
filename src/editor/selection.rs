@@ -209,7 +209,7 @@ pub fn rasterize_polygon(points: &[[f32; 2]], bounds: Rect) -> Vec<u8> {
             }
         }
         xs.sort_by(|a, b| a.total_cmp(b));
-        for pair in xs.chunks_exact(2) {
+        for pair in xs.as_chunks::<2>().0 {
             // Pixel centres x + 0.5 inside [pair0, pair1).
             let x0 = ((pair[0] - 0.5).ceil() as i32 - bounds.x).clamp(0, w as i32);
             let x1 = ((pair[1] - 0.5).ceil() as i32 - bounds.x).clamp(0, w as i32);

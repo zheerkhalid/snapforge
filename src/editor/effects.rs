@@ -505,7 +505,7 @@ pub fn downscale_proxy(img: &Image, max_side: u32) -> (Image, f32) {
             let mut acc = [0u32; 4];
             for y in y0..y1 {
                 let row = img.row(y);
-                for p in row[x0 as usize * 4..x1 as usize * 4].chunks_exact(4) {
+                for p in row[x0 as usize * 4..x1 as usize * 4].as_chunks::<4>().0 {
                     for c in 0..4 {
                         acc[c] += p[c] as u32;
                     }

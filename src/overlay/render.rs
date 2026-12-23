@@ -111,10 +111,10 @@ mod tests {
             assert_eq!(out.pixel(x, y), [0, 0, 0, 0], "pixel {x},{y}");
         }
         // Every pixel is valid premultiplied data.
-        for px in out.data.chunks_exact(4) {
+        for px in out.data.as_chunks::<4>().0 {
             assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
         }
-        assert!(out.data.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255), "edges are anti-aliased");
+        assert!(out.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0 && p[3] < 255), "edges are anti-aliased");
     }
 
     #[test]

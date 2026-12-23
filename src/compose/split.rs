@@ -17,7 +17,7 @@ pub fn row_stats(img: &Image) -> Vec<(f32, f32)> {
         .map(|row| {
             let mut s = 0u64;
             let mut s2 = 0u64;
-            for p in row.chunks_exact(4) {
+            for p in row.as_chunks::<4>().0 {
                 let ia = 255 - p[3] as u32;
                 let (b, g, r) = (p[0] as u32 + ia, p[1] as u32 + ia, p[2] as u32 + ia);
                 let l = ((r.min(255) * 77 + g.min(255) * 150 + b.min(255) * 29 + 128) >> 8) as u64;

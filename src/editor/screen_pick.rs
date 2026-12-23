@@ -169,7 +169,7 @@ pub fn pick_screen_color(owner: isize) -> Option<Color> {
         let _ = SetFocus(hwnd);
         let mut msg = MSG::default();
         loop {
-            let done = STATE.with(|s| s.borrow().as_ref().map_or(true, |st| st.done));
+            let done = STATE.with(|s| s.borrow().as_ref().is_none_or(|st| st.done));
             if done || !IsWindow(hwnd).as_bool() {
                 break;
             }

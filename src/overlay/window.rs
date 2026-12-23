@@ -291,7 +291,7 @@ pub fn select(frozen: &Frozen, mode: OverlayMode) -> Option<Selection> {
 }
 
 fn is_done() -> bool {
-    SESSION.with(|s| s.try_borrow().map(|g| g.as_ref().map_or(true, |x| x.done.is_some())).unwrap_or(false))
+    SESSION.with(|s| s.try_borrow().map(|g| g.as_ref().is_none_or(|x| x.done.is_some())).unwrap_or(false))
 }
 
 fn set_done(sel: Option<Selection>) {

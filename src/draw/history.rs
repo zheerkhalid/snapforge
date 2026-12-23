@@ -54,9 +54,9 @@ impl ObjectsDiff {
         let before_map: HashMap<ObjectId, &Object> = before.iter().map(|o| (o.id, o)).collect();
         let after_map: HashMap<ObjectId, &Object> = after.iter().map(|o| (o.id, o)).collect();
         let before_changed: Vec<Object> =
-            before.iter().filter(|o| after_map.get(&o.id).map_or(true, |a| *a != *o)).cloned().collect();
+            before.iter().filter(|o| after_map.get(&o.id).is_none_or(|a| *a != *o)).cloned().collect();
         let after_changed: Vec<Object> =
-            after.iter().filter(|o| before_map.get(&o.id).map_or(true, |b| *b != *o)).cloned().collect();
+            after.iter().filter(|o| before_map.get(&o.id).is_none_or(|b| *b != *o)).cloned().collect();
         let before_order: Vec<ObjectId> = before.iter().map(|o| o.id).collect();
         let after_order: Vec<ObjectId> = after.iter().map(|o| o.id).collect();
         if before_changed.is_empty() && after_changed.is_empty() && before_order == after_order {

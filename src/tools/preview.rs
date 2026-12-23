@@ -278,7 +278,7 @@ fn native_dialogs() {
             let _ = GetWindowRect(h, &mut rc);
             let mut d = Dib::new(rc.right - rc.left, rc.bottom - rc.top).expect("dib");
             let _ = PrintWindow(h, d.dc, PRINT_WINDOW_FLAGS(2));
-            for px in d.data_mut().chunks_exact_mut(4) {
+            for px in d.data_mut().as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
             save(&d.to_image(), name);

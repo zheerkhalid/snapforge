@@ -407,7 +407,7 @@ fn office_doc(p: &mut Pen, d: Destination) {
 /// Convert a premultiplied RGBA pixmap into premultiplied BGRA bytes (for a DIB).
 pub fn to_bgra(pm: &Pixmap) -> Vec<u8> {
     let mut out = pm.data().to_vec();
-    for px in out.chunks_exact_mut(4) {
+    for px in out.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     out
@@ -423,7 +423,7 @@ mod tests {
             for icon in Icon::all() {
                 for size in [16, 20, 28, 40] {
                     let pm = render(icon, size, Palette::for_theme(dark)).expect("pixmap");
-                    let ink = pm.data().chunks_exact(4).filter(|p| p[3] > 0).count();
+                    let ink = pm.data().as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
                     assert!(ink > (size * size / 20) as usize, "{icon:?} at {size}px is empty");
                 }
             }

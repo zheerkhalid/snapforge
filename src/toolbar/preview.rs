@@ -9,7 +9,6 @@ use super::paint::{self, Dib, IconCache, View};
 use crate::common::win::{pcwstr, wide};
 use crate::settings::{Destination, ToolbarSettings};
 use image::{imageops, Rgba, RgbaImage};
-use windows::core::PCWSTR;
 use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_AS_IMAGE_RESOURCE};
 use windows::Win32::UI::WindowsAndMessaging::{LoadImageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR};
 
@@ -27,7 +26,7 @@ fn app_icon(size: i32) -> HICON {
         let Ok(m) = LoadLibraryExW(pcwstr(&path), None, LOAD_LIBRARY_AS_IMAGE_RESOURCE) else {
             return HICON::default();
         };
-        LoadImageW(m, PCWSTR(1 as *const u16), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
+        LoadImageW(m, crate::common::win::resource_id(1), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
             .map(|h| HICON(h.0))
             .unwrap_or_default()
     }
@@ -36,7 +35,7 @@ fn app_icon(size: i32) -> HICON {
 fn dib_to_image(d: &mut Dib) -> RgbaImage {
     let (w, h) = (d.w as u32, d.h as u32);
     let mut px = d.bytes().to_vec();
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
         p[3] = 255;
     }

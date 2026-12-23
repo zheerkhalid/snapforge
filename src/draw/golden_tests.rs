@@ -334,7 +334,7 @@ pub(super) fn golden_scenes() -> Vec<(&'static str, Vec<Object>)> {
 fn diff(a: &Image, b: &Image, tol: u8) -> (usize, u8) {
     let mut bad = 0;
     let mut max = 0u8;
-    for (pa, pb) in a.data.chunks_exact(4).zip(b.data.chunks_exact(4)) {
+    for (pa, pb) in a.data.as_chunks::<4>().0.iter().zip(b.data.as_chunks::<4>().0) {
         let d = pa.iter().zip(pb).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
         max = max.max(d);
         if d > tol {
@@ -441,7 +441,7 @@ fn overlay_zoom_and_viewport() {
     let view = View { x: 50.0, y: 20.0, zoom: 2.5, width: 300, height: 200 };
     let layer = render_overlay(&base, &objects, &view, &RenderOptions::default());
     assert_eq!((layer.width, layer.height), (300, 200));
-    assert!(layer.data.chunks_exact(4).any(|px| px[3] > 0));
+    assert!(layer.data.as_chunks::<4>().0.iter().any(|px| px[3] > 0));
     assert_eq!(view.to_image(0.0, 0.0), p(50.0, 20.0));
     assert_eq!(view.to_view(p(60.0, 30.0)), (25.0, 25.0));
     // A single object rendered on its own canvas.

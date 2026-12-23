@@ -235,7 +235,7 @@ fn flatten_over_white(img: &Image) -> Image {
         return img.clone();
     }
     let mut out = img.clone();
-    for px in out.data.chunks_exact_mut(4) {
+    for px in out.data.as_chunks_mut::<4>().0 {
         let ia = 255 - px[3] as u32;
         for c in px.iter_mut().take(3) {
             *c = (*c as u32 + ia).min(255) as u8;

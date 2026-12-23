@@ -425,8 +425,7 @@ fn hash_lines(img: &Image, margin: u32) -> Vec<Line> {
 fn hash_line(px: &[u8]) -> Line {
     const K: u64 = 0x517C_C1B7_2722_0A95;
     let mut h = [0x243F_6A88_85A3_08D3u64, 0x1319_8A2E_0370_7344, 0xA409_3822_299F_31D0, 0x082E_FA98_EC4E_6C89];
-    let chunks = px.chunks_exact(32);
-    let rem = chunks.remainder();
+    let (chunks, rem) = px.as_chunks::<32>();
     for c in chunks {
         for (lane, hv) in h.iter_mut().enumerate() {
             let o = lane * 8;

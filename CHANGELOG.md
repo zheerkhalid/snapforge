@@ -4,6 +4,46 @@ All notable changes to SnapForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.3] - 2026-12-23
+
+### Fixed
+
+Pictures
+
+- **A picture opened from Capture History could be lost after saving.** Save wrote into the
+  history's own copy, which is deleted when the history is full or cleared. Save now asks
+  where to put the picture.
+- Closing a saved picture right after pasting into it, or while moving a piece of it, lost
+  that change without a question.
+- When sending a picture to a file, program, printer, email or upload failed, the edited
+  picture was gone. It now opens in the editor again.
+- Exiting SnapForge while a capture was still being saved could lose the capture.
+- Undo in the middle of a brush stroke mixed up the undo history.
+- Drawing while a slow effect was running was wiped out by the result. SnapForge now keeps
+  your drawing and asks you to apply the effect again.
+- "Edit With" on a picture with annotations showed every annotation twice after the picture
+  was loaded back.
+- A damaged Capture History list made the whole history look empty. The list is now rebuilt
+  from the kept pictures.
+- Auto capture now tells you when it cannot save its pictures.
+- After a graphics driver hang, every following capture waited five more seconds.
+
+Recording
+
+- **When the disk filled up or the encoder failed, SnapForge seemed to keep recording and
+  then saved nothing.** It now stops at once, keeps everything recorded up to then and tells
+  you why it stopped.
+- Exiting SnapForge while a recording was starting or being finished left it unfinished.
+- The PC could go to sleep in the middle of a recording.
+- An interrupted recording on a drive that was not connected, or in a file that was in use,
+  was given up. SnapForge now tries again at the next start.
+
+Video editor
+
+- Opening or dropping another video threw away unsaved changes to the current project
+  without asking. Exiting SnapForge now asks about them too.
+- Cancelling an export deleted the older file with the same name.
+
 ## [0.2.2] - 2026-12-19
 
 ### Changed

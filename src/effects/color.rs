@@ -98,7 +98,7 @@ pub fn adjust_colors(img: &Image, p: &AdjustParams) -> Image {
 fn histograms(img: &Image) -> ([u64; 256], [u64; 256], [u64; 256], u64) {
     let (mut hb, mut hg, mut hr) = ([0u64; 256], [0u64; 256], [0u64; 256]);
     let mut n = 0;
-    for p in img.data.chunks_exact(4) {
+    for p in img.data.as_chunks::<4>().0 {
         if p[3] == 0 {
             continue;
         }
@@ -212,7 +212,7 @@ pub fn count_colors(img: &Image) -> usize {
     let mut bits = vec![0u64; (1 << 24) / 64];
     let mut opaque = 0usize;
     let mut others: HashSet<u32> = HashSet::new();
-    for p in img.data.chunks_exact(4) {
+    for p in img.data.as_chunks::<4>().0 {
         if p[3] == 255 {
             let k = (p[2] as usize) << 16 | (p[1] as usize) << 8 | p[0] as usize;
             let (w, b) = (k >> 6, 1u64 << (k & 63));
@@ -259,7 +259,7 @@ struct Bucket {
 pub fn build_palette(img: &Image, n: usize) -> Vec<[u8; 3]> {
     let n = n.clamp(1, 256);
     let mut hist: Vec<Bucket> = (0..QN).map(|_| Bucket { count: 0, sum: [0; 3] }).collect();
-    for p in img.data.chunks_exact(4) {
+    for p in img.data.as_chunks::<4>().0 {
         if p[3] == 0 {
             continue;
         }
@@ -295,7 +295,7 @@ pub fn build_palette(img: &Image, n: usize) -> Vec<[u8; 3]> {
             }
             let pop: u64 = bx.iter().map(|(i, _)| hist[*i].count).sum();
             let score = range as u64 * pop;
-            if best.map_or(true, |b| score > b.2) {
+            if best.is_none_or(|b| score > b.2) {
                 best = Some((bi, axis, score));
             }
         }
@@ -395,9 +395,9 @@ pub fn reduce_colors(img: &Image, p: &ReduceParams) -> Image {
     // Already within budget: nothing to do (keeps exact colours).
     let mut distinct: HashSet<[u8; 3]> = HashSet::new();
     let mut last = [0u8; 4];
-    for px in img.data.chunks_exact(4) {
+    for px in img.data.as_chunks::<4>().0 {
         // Screenshots have long runs of one colour: skip the hash for repeats.
-        if px[3] > 0 && px != last {
+        if px[3] > 0 && *px != last {
             last.copy_from_slice(px);
             let c = Color::from_premul([px[0], px[1], px[2], px[3]]);
             distinct.insert([c.b, c.g, c.r]);
@@ -416,7 +416,7 @@ pub fn reduce_colors(img: &Image, p: &ReduceParams) -> Image {
         // Independent per pixel: parallel bands, each with its own lookup cache.
         par_rows(&mut out.data, w * 4, |_, band| {
             let mut near = Nearest::new(&pal);
-            for px in band.chunks_exact_mut(4) {
+            for px in band.as_chunks_mut::<4>().0 {
                 if px[3] == 0 {
                     continue;
                 }
@@ -601,7 +601,7 @@ pub fn make_transparent(img: &Image, p: &TransparencyParams) -> Image {
 pub fn apply_removal(img: &Image, mask: &Mask, key: Color, decontaminate: bool) -> Image {
     let mut out = img.clone();
     let kk = [key.b as u32, key.g as u32, key.r as u32];
-    for (px, &m) in out.data.chunks_exact_mut(4).zip(&mask.data) {
+    for (px, &m) in out.data.as_chunks_mut::<4>().0.iter_mut().zip(&mask.data) {
         if m == 0 {
             continue;
         }
@@ -631,7 +631,7 @@ pub fn apply_removal(img: &Image, mask: &Mask, key: Color, decontaminate: bool) 
 pub fn mask_preview(img: &Image, mask: &Mask, tint: Color) -> Image {
     let t = tint.premul_bgra();
     let mut out = img.clone();
-    for (px, &m) in out.data.chunks_exact_mut(4).zip(&mask.data) {
+    for (px, &m) in out.data.as_chunks_mut::<4>().0.iter_mut().zip(&mask.data) {
         if m == 0 {
             continue;
         }
@@ -650,8 +650,8 @@ pub fn checkerboard(img: &Image, cell: u32) -> Image {
     par_rows(&mut out.data, w * 4, |y0, band| {
         for (r, row) in band.chunks_exact_mut(w * 4).enumerate() {
             let y = (y0 + r) as u32;
-            for (x, px) in row.chunks_exact_mut(4).enumerate() {
-                let light = ((x as u32 / cell) + (y / cell)) % 2 == 0;
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let light = ((x as u32 / cell) + (y / cell)).is_multiple_of(2);
                 let v = if light { 255 } else { 204 };
                 let o = super::over([px[0], px[1], px[2], px[3]], [v, v, v, 255]);
                 px.copy_from_slice(&o);

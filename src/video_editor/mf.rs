@@ -370,7 +370,7 @@ unsafe fn copy_rows(img: &mut Image, p: *const u8, pitch: isize, _len: Option<us
         let src = std::slice::from_raw_parts(p.offset(y as isize * pitch), row_bytes);
         let dst = &mut img.data[y * row_bytes..(y + 1) * row_bytes];
         dst.copy_from_slice(src);
-        for px in dst.chunks_exact_mut(4) {
+        for px in dst.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
     }
@@ -613,7 +613,7 @@ pub struct Mp4Writer {
 impl Mp4Writer {
     /// Create `path` (overwritten). Falls back to software encoding if hardware setup fails.
     pub fn create(path: &Path, cfg: WriterConfig) -> Result<Self> {
-        if cfg.width == 0 || cfg.height == 0 || cfg.width % 2 != 0 || cfg.height % 2 != 0 {
+        if cfg.width == 0 || cfg.height == 0 || !cfg.width.is_multiple_of(2) || !cfg.height.is_multiple_of(2) {
             bail!("the output size must be even ({}×{})", cfg.width, cfg.height);
         }
         if cfg.hardware {

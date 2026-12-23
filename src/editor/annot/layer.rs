@@ -237,3 +237,25 @@ pub fn commit(doc: &mut super::super::document::Document, name: &str, before: &[
     }
     changed
 }
+
+/// Load the picture another program made from a flattened copy: one undo step replaces the
+/// pixels and removes the annotations (`flattened`) that are now part of them.
+pub fn replace_flattened(
+    doc: &mut super::super::document::Document,
+    name: &str,
+    image: Image,
+    flattened: &[ObjectId],
+) -> bool {
+    let changed = doc.commit_image(name, image);
+    if !flattened.is_empty() && !doc.busy() && doc.has_annotations() {
+        let removed = edit(doc, name, |objects| {
+            let n = objects.len();
+            objects.retain(|o| !flattened.contains(&o.id));
+            objects.len() != n
+        });
+        if removed && changed {
+            doc.link_last_step();
+        }
+    }
+    changed
+}

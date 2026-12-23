@@ -99,7 +99,7 @@ pub fn decode(data: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
             let Some(&v) = data.get(i) else { break };
             i += 1;
             let n = n.min(total - raw.len());
-            raw.extend(std::iter::repeat(v).take(n));
+            raw.extend(std::iter::repeat_n(v, n));
         } else {
             raw.push(b);
         }
@@ -110,7 +110,7 @@ pub fn decode(data: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     if planes == 1 {
         // Trailing 256-colour palette: 0x0C marker + 768 bytes.
         let pal: Vec<[u8; 3]> = if data.len() >= HEADER_LEN + 769 && data[data.len() - 769] == 0x0C {
-            data[data.len() - 768..].chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+            data[data.len() - 768..].as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect()
         } else {
             (0..=255u8).map(|v| [v, v, v]).collect()
         };
@@ -160,7 +160,7 @@ mod tests {
             assert!(is_pcx(&enc));
             let (dw, dh, rgba) = decode(&enc).unwrap();
             assert_eq!((dw, dh), (w, h));
-            for (i, px) in rgba.chunks_exact(4).enumerate() {
+            for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
                 assert_eq!(&px[..3], &rgb[i * 3..i * 3 + 3]);
                 assert_eq!(px[3], 255);
             }

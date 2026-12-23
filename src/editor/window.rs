@@ -236,7 +236,7 @@ pub fn set_icon_by_title(title: &str) -> bool {
             return false;
         }
         let Ok(module) = GetModuleHandleW(PCWSTR::null()) else { return false };
-        let res = PCWSTR(1 as *const u16);
+        let res = crate::common::win::resource_id(1);
         for (kind, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
             let size = GetSystemMetrics(metric);
             if let Ok(icon) = LoadImageW(module, res, IMAGE_ICON, size, size, LR_DEFAULTCOLOR) {

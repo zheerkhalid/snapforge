@@ -85,6 +85,9 @@ pub struct Finished {
     pub duplicated: u64,
     pub hardware_encoder: bool,
     pub backend: &'static str,
+    /// Why the recording ended early (disk full, encoder or video failure). The file holds
+    /// everything recorded up to then.
+    pub problem: Option<String>,
 }
 
 /// Overrides for tests and scheduled recordings.
@@ -105,6 +108,8 @@ const ST_FINISHING: u8 = 3;
 
 static STATE: AtomicU8 = AtomicU8::new(ST_IDLE);
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+/// First error that made the running recording useless to continue (see [`fail`]).
+static FAILURE: Mutex<Option<String>> = Mutex::new(None);
 static LEVEL: dsp::Level = dsp::Level::new();
 /// Audio buffered before mixing, so late packets still land in place.
 const MIX_LATENCY: i64 = clock::HNS_PER_SEC / 10;
@@ -134,6 +139,68 @@ pub fn state() -> State {
         ST_RECORDING => State::Recording,
         ST_FINISHING => State::Finishing,
         _ => State::Idle,
+    }
+}
+
+/// A thread of the recording cannot go on (disk full, encoder or video failure): remember
+/// why and finish the recording now, instead of pretending to record until the user stops.
+fn fail(reason: String) {
+    if let Ok(mut f) = FAILURE.lock() {
+        f.get_or_insert(reason);
+    }
+    // Does nothing while still starting: `start_session_inner` looks at FAILURE itself.
+    stop();
+}
+
+fn failed() -> bool {
+    FAILURE.lock().map(|f| f.is_some()).unwrap_or(false)
+}
+
+/// Before the app exits: stop a running recording and wait until its file is finalized,
+/// also when it is still starting or already finishing. Gives up after `limit` (the next
+/// start recovers the file). Returns true when nothing is being recorded any more.
+pub fn finish_before_exit(limit: Duration) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        match state() {
+            State::Idle => return true,
+            State::Recording => {
+                if let Err(e) = stop_blocking() {
+                    log::error!("recording could not be finalized on exit: {e:#}");
+                }
+            }
+            State::Starting | State::Finishing => {
+                if start.elapsed() >= limit {
+                    log::warn!("recorder: still busy at exit; the next start recovers the recording");
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
+/// Keeps the PC (and, for video, the screen) awake while recording. Applies to the
+/// calling thread and ends when dropped.
+struct StayAwake;
+
+impl StayAwake {
+    fn new(video: bool) -> Self {
+        use windows::Win32::System::Power::*;
+        let mut flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED;
+        if video {
+            flags |= ES_DISPLAY_REQUIRED;
+        }
+        // SAFETY: plain call; affects only this thread's power request.
+        unsafe { SetThreadExecutionState(flags) };
+        StayAwake
+    }
+}
+
+impl Drop for StayAwake {
+    fn drop(&mut self) {
+        // SAFETY: clears the request made in `new` on the same thread.
+        unsafe { windows::Win32::System::Power::SetThreadExecutionState(windows::Win32::System::Power::ES_CONTINUOUS) };
     }
 }
 
@@ -255,7 +322,7 @@ fn gdi_grab(r: Rect) -> Option<crate::common::Image> {
             if BitBlt(dc, 0, 0, r.w, r.h, screen, r.x, r.y, SRCCOPY | CAPTUREBLT).is_ok() && !bits.is_null() {
                 let _ = GdiFlush();
                 let mut data = std::slice::from_raw_parts(bits as *const u8, (r.w * r.h * 4) as usize).to_vec();
-                data.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                data.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
                 out = Some(crate::common::Image::from_bgra(r.w as u32, r.h as u32, data));
             }
             SelectObject(dc, old);
@@ -371,6 +438,9 @@ fn start_session(area: Option<Area>, opts: StartOptions) -> Result<()> {
 
 fn start_session_inner(area: Option<Area>, opts: StartOptions) -> Result<()> {
     let s = opts.settings.clone().unwrap_or_else(|| crate::settings::get().recorder.clone());
+    if let Ok(mut f) = FAILURE.lock() {
+        *f = None;
+    }
     mf::startup()?;
     let final_path = match &opts.out_path {
         Some(p) => p.clone(),
@@ -578,6 +648,9 @@ fn start_session_inner(area: Option<Area>, opts: StartOptions) -> Result<()> {
     }
     STATE.store(ST_RECORDING, Ordering::Release);
     log::info!("recorder: recording {}x{} @ {fps} fps, region {:?}", region.w, region.h, region);
+    if failed() {
+        stop();
+    }
     Ok(())
 }
 
@@ -654,6 +727,7 @@ fn encoder_thread(
         },
     };
     let hw = enc.hardware;
+    let _awake = StayAwake::new(s.format != VideoFormat::Mp3AudioOnly);
     let _ = ready.send(Ok((gpu, hw)));
     // Writes until both queues are closed; after an error, keeps draining so producers
     // never block.
@@ -669,6 +743,7 @@ fn encoder_thread(
             };
             if let Err(e) = r {
                 log::error!("recorder: encoder: {e:#}");
+                fail(format!("{e:#}"));
                 failed = Some(e);
             }
         }
@@ -749,13 +824,14 @@ pub fn stop() {
     let _ = std::thread::Builder::new().name("rec-finish".into()).spawn(|| match finish() {
         Ok(f) => {
             let open_after = crate::settings::get().recorder.open_after;
-            // Clicking the balloon opens the recording in the video editor.
-            let key = if crate::video_editor::accepts(&f.path) { "rec-saved-edit" } else { "rec-saved" };
-            crate::app::notify_file(
-                crate::i18n::t("app-name"),
-                crate::i18n::tf(key, &[("path", &f.path.display().to_string())]),
-                f.path.clone(),
-            );
+            let path = f.path.display().to_string();
+            let text = match &f.problem {
+                Some(e) => crate::i18n::tf("rec-saved-partial", &[("error", e), ("path", &path)]),
+                // Clicking the balloon opens the recording in the video editor.
+                None if crate::video_editor::accepts(&f.path) => crate::i18n::tf("rec-saved-edit", &[("path", &path)]),
+                None => crate::i18n::tf("rec-saved", &[("path", &path)]),
+            };
+            crate::app::notify_file(crate::i18n::t("app-name"), text, f.path.clone());
             if open_after {
                 win::reveal_in_explorer(&f.path);
             }
@@ -813,14 +889,29 @@ fn finish_inner() -> Result<Finished> {
         let _ = m.join();
     }
     log::debug!("recorder: mixer joined");
-    let hardware = match s.encoder.take().map(|e| e.join()) {
-        Some(Ok(r)) => r?,
-        Some(Err(_)) => return Err(anyhow!("encoder thread panicked")),
-        None => false,
+    let encoded = match s.encoder.take().map(|e| e.join()) {
+        Some(Ok(r)) => r,
+        Some(Err(_)) => Err(anyhow!("encoder thread panicked")),
+        None => Ok(false),
     };
     LEVEL.reset();
     let j = s.journal.clone();
-    let path = finalize_file(&j, s.format)?;
+    let mut problem = FAILURE.lock().ok().and_then(|mut f| f.take());
+    let (hardware, path) = match encoded {
+        Ok(hw) => (hw, finalize_file(&j, s.format)?),
+        // The file was not closed properly: keep what is playable, as after a crash.
+        // On an error here the journal stays, so the next start tries again.
+        Err(e) => match recover_one(&j).with_context(|| format!("{e:#}"))? {
+            Some(p) => {
+                problem.get_or_insert(format!("{e:#}"));
+                (false, p)
+            }
+            None => {
+                let _ = std::fs::remove_file(&s.journal_path);
+                return Err(e);
+            }
+        },
+    };
     let _ = std::fs::remove_file(&s.journal_path);
     let f = Finished {
         path,
@@ -829,6 +920,7 @@ fn finish_inner() -> Result<Finished> {
         duplicated: s.live.duplicated.load(Ordering::Relaxed),
         hardware_encoder: hardware,
         backend: s.backend,
+        problem,
     };
     log::info!("recorder: saved {} ({} frames, {} dropped)", f.path.display(), f.frames, f.dropped);
     if s.sleep_after {
@@ -873,40 +965,110 @@ pub fn recover_pending() {
 pub fn recover_pending_in(dir: &std::path::Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for (jpath, j) in journal::scan_pending(dir, std::process::id()) {
-        let exists = j.partial.exists();
-        let complete =
-            if exists && j.format == "mp4" { journal::fmp4_complete_len_of(&j.partial).ok().flatten() } else { None };
-        let plan = journal::plan(&j, exists, complete);
-        log::info!("recorder: recovering {} -> {:?}", j.partial.display(), plan);
-        let r: Result<Option<PathBuf>> = (|| match plan {
-            journal::RecoveryPlan::DropJournal => Ok(None),
-            journal::RecoveryPlan::Discard => {
-                let bad = j.partial.with_extension("unrecoverable.mp4");
-                let _ = std::fs::rename(&j.partial, &bad);
-                Ok(None)
+        match recover_one(&j) {
+            Ok(p) => {
+                out.extend(p);
+                let _ = std::fs::remove_file(&jpath);
             }
-            journal::RecoveryPlan::Rename => {
-                if j.partial != j.final_path {
-                    let dst = journal::unique_path(&j.final_path);
-                    std::fs::rename(&j.partial, &dst)?;
-                    Ok(Some(dst))
-                } else {
-                    Ok(Some(j.final_path.clone()))
-                }
-            }
-            journal::RecoveryPlan::TruncateAndRemux { len } => {
-                let f = std::fs::OpenOptions::new().write(true).open(&j.partial)?;
-                f.set_len(len)?;
-                drop(f);
-                finalize_file(&j, VideoFormat::Mp4).map(Some)
-            }
-        })();
-        match r {
-            Ok(Some(p)) => out.push(p),
-            Ok(None) => {}
+            // Keep the journal (file in use, drive not connected): the next start tries again.
             Err(e) => log::warn!("recorder: recovery of {} failed: {e:#}", j.partial.display()),
         }
-        let _ = std::fs::remove_file(&jpath);
     }
     out
+}
+
+/// Turn what an interrupted recording left behind into a playable file. `None` = there is
+/// nothing (playable) left; an error means it may work later.
+fn recover_one(j: &journal::Journal) -> Result<Option<PathBuf>> {
+    let exists = j.partial.exists();
+    if !exists && j.partial.parent().is_some_and(|d| !d.exists()) {
+        return Err(anyhow!("its folder is not available right now"));
+    }
+    let complete = if exists && j.format == "mp4" {
+        journal::fmp4_complete_len_of(&j.partial).with_context(|| format!("read {}", j.partial.display()))?
+    } else {
+        None
+    };
+    let plan = journal::plan(j, exists, complete);
+    log::info!("recorder: recovering {} -> {:?}", j.partial.display(), plan);
+    match plan {
+        journal::RecoveryPlan::DropJournal => Ok(None),
+        journal::RecoveryPlan::Discard => {
+            let bad = j.partial.with_extension("unrecoverable.mp4");
+            let _ = std::fs::rename(&j.partial, &bad);
+            Ok(None)
+        }
+        journal::RecoveryPlan::Rename => {
+            if j.partial != j.final_path {
+                let dst = journal::unique_path(&j.final_path);
+                std::fs::rename(&j.partial, &dst)?;
+                Ok(Some(dst))
+            } else {
+                Ok(Some(j.final_path.clone()))
+            }
+        }
+        journal::RecoveryPlan::TruncateAndRemux { len } => {
+            let f = std::fs::OpenOptions::new().write(true).open(&j.partial)?;
+            f.set_len(len)?;
+            drop(f);
+            finalize_file(j, VideoFormat::Mp4).map(Some)
+        }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("snapforge-rec-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("temp dir");
+        d
+    }
+
+    fn journal(folder: &std::path::Path, ext: &str) -> journal::Journal {
+        let final_path = folder.join(format!("clip.{ext}"));
+        let partial = if ext == "mp4" { journal::partial_for(&final_path) } else { final_path.clone() };
+        journal::Journal { partial, final_path, format: ext.into(), started: String::new(), pid: 1 }
+    }
+
+    #[test]
+    fn a_recording_on_a_missing_drive_is_tried_again_later() {
+        let dir = temp("missing");
+        let folder = dir.join("usb");
+        let j = journal(&folder, "wmv");
+        let jpath = j.write(&dir.join("journals")).expect("journal");
+        assert!(recover_pending_in(&dir.join("journals")).is_empty());
+        assert!(jpath.exists(), "the journal must survive until the folder is back");
+        // The drive is back: recovered, and the journal is done.
+        std::fs::create_dir_all(&folder).expect("folder");
+        std::fs::write(&j.partial, b"asf").expect("file");
+        assert_eq!(recover_pending_in(&dir.join("journals")), vec![j.final_path.clone()]);
+        assert!(!jpath.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_partial_file_in_use_keeps_its_journal() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp("locked");
+        let j = journal(&dir, "mp4");
+        std::fs::write(&j.partial, b"not finished").expect("file");
+        let jpath = j.write(&dir.join("journals")).expect("journal");
+        // Opened by someone else without sharing.
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&j.partial).expect("lock");
+        assert!(recover_pending_in(&dir.join("journals")).is_empty());
+        assert!(jpath.exists() && j.partial.exists());
+        drop(lock);
+        // Nothing playable in it: set aside, journal removed.
+        assert!(recover_pending_in(&dir.join("journals")).is_empty());
+        assert!(!jpath.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_to_finish_returns_at_once() {
+        assert!(finish_before_exit(Duration::from_secs(5)));
+    }
 }

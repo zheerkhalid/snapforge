@@ -37,7 +37,7 @@ pub fn split_tiles(w: u32, h: u32, max: u32) -> Vec<TileRect> {
 /// Premultiplied BGRA → premultiplied RGBA (`Color32`), one row.
 #[inline]
 pub fn swizzle_row(src: &[u8], dst: &mut [Color32]) {
-    for (px, out) in src.chunks_exact(4).zip(dst.iter_mut()) {
+    for (px, out) in src.as_chunks::<4>().0.iter().zip(dst.iter_mut()) {
         *out = Color32::from_rgba_premultiplied(px[2], px[1], px[0], px[3]);
     }
 }

@@ -13,8 +13,9 @@ use crate::settings::{self, filename, CaptureMode, Destination};
 use crate::{editor, hotkeys, i18n, logging, toolbar, tray};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -54,12 +55,21 @@ struct State {
     quiet_exit: bool,
 }
 
+/// Longest wait on exit for a recording to be finalized (a long one takes a while).
+const EXIT_RECORDING_WAIT: Duration = Duration::from_secs(600);
+/// Longest wait on exit for captures still being saved, sent or uploaded.
+const EXIT_IO_WAIT: Duration = Duration::from_secs(60);
+
+/// The last auto capture could not be saved (the user is told once, not at every tick).
+static AUTO_CAPTURE_FAILING: AtomicBool = AtomicBool::new(false);
+
 type Job = Box<dyn FnOnce() + Send>;
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     static BUSY: Cell<bool> = const { Cell::new(false) };
     static IO: RefCell<Option<mpsc::Sender<Job>>> = const { RefCell::new(None) };
+    static IO_THREAD: RefCell<Option<std::thread::JoinHandle<()>>> = const { RefCell::new(None) };
 }
 
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
@@ -155,11 +165,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
 
     message_loop();
 
-    if crate::recorder::is_recording() {
-        if let Err(e) = crate::recorder::stop_blocking() {
-            log::error!("recording could not be finalized on exit: {e:#}");
-        }
-    }
+    crate::recorder::finish_before_exit(EXIT_RECORDING_WAIT);
+    finish_io_worker(EXIT_IO_WAIT);
     crate::tools::close_all();
     crate::pin::close_all();
     hotkeys::stop();
@@ -400,11 +407,31 @@ fn start_io_worker() {
             job();
         }
     });
-    if spawned.is_ok() {
-        IO.with(|io| *io.borrow_mut() = Some(tx));
-    } else {
-        log::error!("could not start the I/O worker thread");
+    match spawned {
+        Ok(thread) => {
+            IO.with(|io| *io.borrow_mut() = Some(tx));
+            IO_THREAD.with(|t| *t.borrow_mut() = Some(thread));
+        }
+        Err(e) => log::error!("could not start the I/O worker thread: {e}"),
     }
+}
+
+/// Let the I/O worker finish what is queued (captures being saved) before the process
+/// ends, but no longer than `limit`. Returns true when everything was done.
+fn finish_io_worker(limit: Duration) -> bool {
+    // Without a sender the worker ends after its last job.
+    IO.with(|io| io.borrow_mut().take());
+    let Some(thread) = IO_THREAD.with(|t| t.borrow_mut().take()) else { return true };
+    let start = Instant::now();
+    while !thread.is_finished() {
+        if start.elapsed() >= limit {
+            log::warn!("exit: output jobs are still running; not waiting any longer");
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = thread.join();
+    true
 }
 
 /// Run a job on the I/O worker (falls back to a fresh thread).
@@ -473,7 +500,7 @@ fn execute(cmd: AppCommand) {
             deliver(*outcome);
             schedule_idle();
         }
-        AppCommand::Deliver { image, dest } => deliver_to(image, dest, None, false),
+        AppCommand::Deliver { image, dest } => deliver_to(image, dest, None, false, true),
         AppCommand::Notify { title, text, is_error, file } => tray::notify_file(&title, &text, is_error, file),
         AppCommand::ForwardedArgs(args) => match cli::parse(&args) {
             Ok(c) => handle_cli(&c, false, true),
@@ -775,8 +802,17 @@ fn auto_capture_tick() {
             let folder = s.auto_capture_folder();
             let path = filename::next_output_path(&folder, s.output.format.extension());
             io(move || match output::save::save_image(&o.image, &path) {
-                Ok(()) => log::info!("auto capture saved {}", path.display()),
-                Err(e) => log::error!("auto capture save failed: {e:#}"),
+                Ok(()) => {
+                    log::info!("auto capture saved {}", path.display());
+                    AUTO_CAPTURE_FAILING.store(false, Ordering::Release);
+                }
+                Err(e) => {
+                    log::error!("auto capture save failed: {e:#}");
+                    if !AUTO_CAPTURE_FAILING.swap(true, Ordering::AcqRel) {
+                        let text = i18n::tf("notify-auto-capture-failed", &[("error", &format!("{e:#}"))]);
+                        app::notify(i18n::t("app-name"), text, true);
+                    }
+                }
             });
         }
         Err(e) => log::warn!("auto capture failed: {e}"),
@@ -843,7 +879,7 @@ fn deliver(o: CaptureOutcome) {
     let history = history_job(&s, &image, o.mode, saved);
     // The editor tab is tied to the auto-saved file, so Save updates that file.
     let path = if dest == Destination::Editor { out_path.or(auto_saved) } else { out_path };
-    deliver_to(image, dest, path, exit_after);
+    deliver_to(image, dest, path, exit_after, !explicit);
     // Queued after the save jobs above, so a linked file exists when the history looks at it.
     if let Some(job) = history {
         io(job);
@@ -925,7 +961,19 @@ fn temp_path() -> PathBuf {
     dir.join(format!("{name}.png"))
 }
 
-fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, exit_after: bool) {
+/// The output failed: tell the user and, with `keep`, open the picture in the editor.
+/// Nothing else holds it then (the editor tab closes on "Continue To").
+fn output_failed(e: &anyhow::Error, image: Image, keep: bool) {
+    notify_err(e);
+    if keep {
+        editor::open_image(image, capture_title(), None, None);
+    }
+}
+
+/// Send a picture to a destination. `keep`: when that fails, open it in the editor so it
+/// is not lost (not for command-line runs, which must not open windows).
+fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, exit_after: bool, keep: bool) {
+    let keep = keep && !exit_after;
     match dest {
         Destination::Editor | Destination::Draw => {
             if dest == Destination::Draw {
@@ -941,7 +989,7 @@ fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, e
         Destination::Clipboard => {
             match output::clipboard::copy_image(&image) {
                 Ok(()) => app::notify(i18n::t("app-name"), i18n::t("notify-copied"), false),
-                Err(e) => notify_err(&e),
+                Err(e) => output_failed(&e, image, keep),
             }
             exit_if(exit_after);
         }
@@ -953,7 +1001,7 @@ fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, e
                         remember_folder(&path);
                         notify_saved(&path);
                     }
-                    Err(e) => notify_err(&e),
+                    Err(e) => output_failed(&e, image, keep),
                 }
                 exit_if(exit_after);
             });
@@ -961,7 +1009,7 @@ fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, e
         Destination::Printer => {
             match output::print::print_image(&image, app::app_hwnd(), &capture_title()) {
                 Ok(_) => {}
-                Err(e) => notify_err(&e),
+                Err(e) => output_failed(&e, image, keep),
             }
             exit_if(exit_after);
         }
@@ -971,7 +1019,7 @@ fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, e
                 let r = output::save::save_image(&image, &path)
                     .and_then(|_| output::email::email_file(&path, &i18n::t("app-name")));
                 if let Err(e) = r {
-                    notify_err(&e);
+                    output_failed(&e, image, keep);
                 }
                 exit_if(exit_after);
             });
@@ -987,7 +1035,7 @@ fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, e
             io(move || {
                 let r = output::save::save_image(&image, &path).and_then(|_| output::office::send_to(app_kind, &path));
                 if let Err(e) = r {
-                    notify_err(&e);
+                    output_failed(&e, image, keep);
                 }
                 exit_if(exit_after);
             });
@@ -1005,7 +1053,7 @@ fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, e
                     Ok(None) => {
                         app::notify(i18n::t("app-name"), i18n::tf("notify-uploaded", &[("url", &up.host)]), false)
                     }
-                    Err(e) => notify_err(&e),
+                    Err(e) => output_failed(&e, image, keep),
                 }
                 if !up.keep_local_copy {
                     let _ = std::fs::remove_file(&path);
@@ -1024,7 +1072,7 @@ fn deliver_to(image: Image, dest: Destination, explicit_path: Option<PathBuf>, e
                     output::external::open_with(&program, &path)
                 });
                 if let Err(e) = r {
-                    notify_err(&e);
+                    output_failed(&e, image, keep);
                 }
                 exit_if(exit_after);
             });
@@ -1128,4 +1176,38 @@ pub(crate) fn select_region_image() -> Option<(Image, crate::common::Rect)> {
     BUSY.with(|b| b.set(false));
     schedule_idle();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+    use std::sync::Arc;
+
+    #[test]
+    fn exit_waits_for_captures_still_being_saved() {
+        let saved = Arc::new(AtomicU32::new(0));
+        start_io_worker();
+        for _ in 0..3 {
+            let s = saved.clone();
+            io(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                s.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+        assert!(finish_io_worker(Duration::from_secs(20)));
+        assert_eq!(saved.load(Ordering::SeqCst), 3);
+        assert!(finish_io_worker(Duration::ZERO), "nothing left to wait for");
+    }
+
+    #[test]
+    fn exit_does_not_wait_forever() {
+        let (release, gate) = mpsc::channel::<()>();
+        start_io_worker();
+        io(move || {
+            let _ = gate.recv();
+        });
+        assert!(!finish_io_worker(Duration::from_millis(30)));
+        drop(release);
+    }
 }

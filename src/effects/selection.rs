@@ -94,7 +94,7 @@ pub fn polygon_mask_f(width: u32, height: u32, pts: &[(f32, f32)]) -> Mask {
                     }
                 }
                 xs.sort_by(|a, b| a.total_cmp(b));
-                for pair in xs.chunks_exact(2) {
+                for pair in xs.as_chunks::<2>().0 {
                     add_span(&mut acc, pair[0], pair[1], 1.0 / SS as f32);
                 }
             }
@@ -166,7 +166,7 @@ pub struct SelectionStats {
 pub fn selection_stats(img: &Image, mask: &Mask) -> SelectionStats {
     let mut count = 0u64;
     let mut colors: HashSet<u32> = HashSet::new();
-    for (px, &m) in img.data.chunks_exact(4).zip(&mask.data) {
+    for (px, &m) in img.data.as_chunks::<4>().0.iter().zip(&mask.data) {
         if m >= 128 {
             count += 1;
             colors.insert(u32::from_le_bytes([px[0], px[1], px[2], px[3]]));
@@ -210,7 +210,7 @@ pub fn move_selection(img: &Image, mask: &Mask, p: &MoveParams) -> Image {
     let mut out = img.clone();
     if !p.copy {
         let fill = p.fill.premul_bgra();
-        for (px, &m) in out.data.chunks_exact_mut(4).zip(&mask.data) {
+        for (px, &m) in out.data.as_chunks_mut::<4>().0.iter_mut().zip(&mask.data) {
             if m > 0 {
                 let o = lerp_px([px[0], px[1], px[2], px[3]], fill, m as u32);
                 px.copy_from_slice(&o);
@@ -229,7 +229,9 @@ pub fn apply_masked(base: &Image, effected: &Image, mask: &Mask) -> Image {
         return base.clone();
     }
     let mut out = base.clone();
-    for ((px, e), &m) in out.data.chunks_exact_mut(4).zip(effected.data.chunks_exact(4)).zip(&mask.data) {
+    for ((px, e), &m) in
+        out.data.as_chunks_mut::<4>().0.iter_mut().zip(effected.data.as_chunks::<4>().0).zip(&mask.data)
+    {
         if m == 0 {
             continue;
         }

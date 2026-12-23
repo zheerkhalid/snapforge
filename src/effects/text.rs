@@ -174,7 +174,7 @@ fn coverage(text: &str, font: &FontSpec, max_width: u32, align: TextAlign) -> Op
                     DrawTextW(dc, &mut buf, &mut dr, flags);
                     let _ = GdiFlush();
                     let px = std::slice::from_raw_parts(bits as *const u8, (tw * th * 4) as usize);
-                    let cov: Vec<u8> = px.chunks_exact(4).map(|p| p[0].max(p[1]).max(p[2])).collect();
+                    let cov: Vec<u8> = px.as_chunks::<4>().0.iter().map(|p| p[0].max(p[1]).max(p[2])).collect();
                     SelectObject(dc, old_bmp);
                     let _ = DeleteObject(bmp);
                     result = Some((tw as u32, th as u32, cov));

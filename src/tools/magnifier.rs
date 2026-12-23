@@ -204,7 +204,7 @@ fn lens_window_side(size: u32, dpi: u32) -> i32 {
 /// Cheap fingerprint of grabbed pixels (FNV-1a over a sparse sample).
 fn fingerprint(img: &Image) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for px in img.data.chunks_exact(4).step_by(7) {
+    for px in img.data.as_chunks::<4>().0.iter().step_by(7) {
         h ^= u32::from_le_bytes([px[0], px[1], px[2], px[3]]) as u64;
         h = h.wrapping_mul(0x100_0000_01b3);
     }

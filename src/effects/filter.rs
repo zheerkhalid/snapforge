@@ -50,7 +50,7 @@ pub fn sharpen(img: &Image, p: &SharpenParams) -> Image {
     par_rows(&mut out.data, rl, |y0, band| {
         let off = y0 * rl;
         let bl = &blurred[off..off + band.len()];
-        for (px, b) in band.chunks_exact_mut(4).zip(bl.chunks_exact(4)) {
+        for (px, b) in band.as_chunks_mut::<4>().0.iter_mut().zip(bl.as_chunks::<4>().0) {
             let a = px[3] as i32;
             for c in 0..3 {
                 let v = px[c] as i32;
@@ -96,7 +96,7 @@ pub fn pixelate(img: &Image, p: &PixelateParams) -> Image {
                 let mut s = [0u64; 4];
                 for y in y0..y1 {
                     let row = &img.data[(y * w + x0) * 4..(y * w + x1) * 4];
-                    for px in row.chunks_exact(4) {
+                    for px in row.as_chunks::<4>().0 {
                         for c in 0..4 {
                             s[c] += px[c] as u64;
                         }
@@ -113,7 +113,7 @@ pub fn pixelate(img: &Image, p: &PixelateParams) -> Image {
     par_rows(&mut out.data, w * 4, |y0, band| {
         for (r, row) in band.chunks_exact_mut(w * 4).enumerate() {
             let by = (y0 + r) / b;
-            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let i = (by * bw + x / b) * 4;
                 px.copy_from_slice(&avg[i..i + 4]);
             }

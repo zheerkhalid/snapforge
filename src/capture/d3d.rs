@@ -228,7 +228,7 @@ impl<'a> Mapped<'a> {
             let d = ((dr.y + row) as usize * dst.width as usize + dr.x as usize) * 4;
             let out = &mut dst.data[d..d + bytes];
             out.copy_from_slice(&src[..bytes]);
-            for p in out.chunks_exact_mut(4) {
+            for p in out.as_chunks_mut::<4>().0 {
                 p[3] = 255;
             }
         }

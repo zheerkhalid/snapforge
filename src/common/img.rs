@@ -38,7 +38,7 @@ impl Image {
     /// Build from straight-alpha RGBA (e.g. decoded files).
     pub fn from_rgba_straight(width: u32, height: u32, rgba: &[u8]) -> Self {
         let mut data = Vec::with_capacity(rgba.len());
-        for px in rgba.chunks_exact(4) {
+        for px in rgba.as_chunks::<4>().0 {
             let a = px[3] as u32;
             let pm = |c: u8| ((c as u32 * a + 127) / 255) as u8;
             data.extend_from_slice(&[pm(px[2]), pm(px[1]), pm(px[0]), px[3]]);
@@ -127,7 +127,7 @@ impl Image {
     /// Multiply every pixel by a coverage mask (0..=255), same size as the image.
     pub fn apply_mask(&mut self, mask: &[u8]) {
         debug_assert_eq!(mask.len(), self.len_px());
-        for (px, &m) in self.data.chunks_exact_mut(4).zip(mask) {
+        for (px, &m) in self.data.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
             if m == 255 {
                 continue;
             }
@@ -140,12 +140,12 @@ impl Image {
 
     /// True if any pixel is not fully opaque.
     pub fn has_transparency(&self) -> bool {
-        self.data.chunks_exact(4).any(|p| p[3] != 255)
+        self.data.as_chunks::<4>().0.iter().any(|p| p[3] != 255)
     }
 
     /// Force every pixel opaque (used for GDI captures that leave alpha = 0).
     pub fn set_opaque(&mut self) {
-        for px in self.data.chunks_exact_mut(4) {
+        for px in self.data.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
     }
@@ -153,7 +153,7 @@ impl Image {
     /// Straight-alpha RGBA bytes, for encoders.
     pub fn to_rgba_straight(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.data.len());
-        for px in self.data.chunks_exact(4) {
+        for px in self.data.as_chunks::<4>().0 {
             let a = px[3] as u32;
             if a == 255 {
                 out.extend_from_slice(&[px[2], px[1], px[0], 255]);
@@ -170,7 +170,7 @@ impl Image {
     /// RGB bytes composited over white (for formats without alpha).
     pub fn to_rgb_over_white(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.len_px() * 3);
-        for px in self.data.chunks_exact(4) {
+        for px in self.data.as_chunks::<4>().0 {
             let ia = 255 - px[3] as u32;
             out.push((px[2] as u32 + ia).min(255) as u8);
             out.push((px[1] as u32 + ia).min(255) as u8);

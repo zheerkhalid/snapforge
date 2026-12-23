@@ -32,7 +32,7 @@ pub fn fill_background(bg: &Background, w: u32, h: u32) -> Image {
             for y in 0..h as usize {
                 let row = &mut img.data[y * row_bytes..(y + 1) * row_bytes];
                 let py = (y as f32 + 0.5 - cy) * dy;
-                for (x, px) in row.chunks_exact_mut(4).enumerate() {
+                for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     let k = (((x as f32 + 0.5 - cx) * dx + py) / half * 0.5 + 0.5).clamp(0.0, 1.0);
                     for c in 0..3 {
                         px[c] = (f[c] as f32 + (t[c] as f32 - f[c] as f32) * k).round() as u8;
@@ -121,7 +121,7 @@ pub fn scale_region(src: &Image, r: RectF, ow: u32, oh: u32) -> Image {
         let r0 = &src.data[y0 * sw..(y0 + 1) * sw];
         let r1 = &src.data[y1 * sw..(y1 + 1) * sw];
         let dst = &mut out.data[oy * orow..(oy + 1) * orow];
-        for (px, &(x0, x1, fx)) in dst.chunks_exact_mut(4).zip(&xs) {
+        for (px, &(x0, x1, fx)) in dst.as_chunks_mut::<4>().0.iter_mut().zip(&xs) {
             let (a0, a1) = (x0 * 4, x1 * 4);
             for c in 0..4 {
                 let top = r0[a0 + c] as u32 * (256 - fx) + r0[a1 + c] as u32 * fx;
@@ -138,7 +138,7 @@ pub fn over(dst: &mut Image, layer: &Image) {
     if dst.width != layer.width || dst.height != layer.height {
         return;
     }
-    for (d, s) in dst.data.chunks_exact_mut(4).zip(layer.data.chunks_exact(4)) {
+    for (d, s) in dst.data.as_chunks_mut::<4>().0.iter_mut().zip(layer.data.as_chunks::<4>().0) {
         let a = s[3] as u32;
         if a == 0 {
             continue;
@@ -256,7 +256,7 @@ mod tests {
             ..TitleCard::default()
         };
         let img = render_title(&card, 320, 180);
-        let bright = img.data.chunks_exact(4).filter(|p| p[0] > 128).count();
+        let bright = img.data.as_chunks::<4>().0.iter().filter(|p| p[0] > 128).count();
         assert!(bright > 50, "no text pixels ({bright})");
     }
 }

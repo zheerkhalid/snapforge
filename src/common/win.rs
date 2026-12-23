@@ -31,6 +31,11 @@ pub fn pcwstr(buf: &[u16]) -> PCWSTR {
     PCWSTR(buf.as_ptr())
 }
 
+/// `MAKEINTRESOURCE(id)`: a resource number passed in place of a name.
+pub fn resource_id(id: u16) -> PCWSTR {
+    PCWSTR(std::ptr::without_provenance(id as usize))
+}
+
 pub fn from_wide(buf: &[u16]) -> String {
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..end])
@@ -262,4 +267,15 @@ pub fn shell_open(path: &str) {
 /// Open Explorer with `path` selected.
 pub fn reveal_in_explorer(path: &std::path::Path) {
     let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_numbers_are_passed_unchanged() {
+        // The app icon is resource 1 (build.rs); any other value means no tray icon.
+        assert_eq!(resource_id(1).0 as usize, 1);
+    }
 }

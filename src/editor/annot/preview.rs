@@ -89,7 +89,7 @@ impl Soft {
         let cy1 = ((clip.max.y * ppp).round() as i64).min(self.h as i64);
         let edge =
             |a: [f32; 2], b: [f32; 2], p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let v = [&mesh.vertices[tri[0] as usize], &mesh.vertices[tri[1] as usize], &mesh.vertices[tri[2] as usize]];
             let p = [
                 [v[0].pos.x * ppp, v[0].pos.y * ppp],

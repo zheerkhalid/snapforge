@@ -62,7 +62,7 @@ pub fn spotlight(img: &Image, p: &SpotlightParams) -> Image {
     let mut out = img.clone();
     let wu = w as usize;
     par_rows(&mut out.data, wu * 4, |y0, band| {
-        for (i, px) in band.chunks_exact_mut(4).enumerate() {
+        for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let m = mask.data[y0 * wu + i] as u32;
             if m == 255 {
                 continue;
@@ -144,7 +144,7 @@ pub fn drop_shadow(img: &Image, p: &ShadowParams) -> Image {
     let c = p.color.premul_bgra();
     let mut out = Image::new(w, h);
     par_rows(&mut out.data, w as usize * 4, |y0, band| {
-        for (i, px) in band.chunks_exact_mut(4).enumerate() {
+        for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let a = alpha[y0 * w as usize + i] as u32 * k / 255;
             px.copy_from_slice(&scale_px(c, a));
         }
@@ -163,7 +163,7 @@ pub fn round_corners(img: &Image, radius: u32) -> Image {
     }
     let wu = img.width as usize;
     par_rows(&mut out.data, wu * 4, |y0, band| {
-        for (i, px) in band.chunks_exact_mut(4).enumerate() {
+        for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = ((i % wu) as f32 + 0.5, ((y0 + i / wu) as f32) + 0.5);
             let d = rounded_rect_sd(x - w / 2.0, y - h / 2.0, w / 2.0, h / 2.0, r);
             let cov = (0.5 - d).clamp(0.0, 1.0);
@@ -236,7 +236,7 @@ pub fn frame(img: &Image, p: &FrameParams) -> Image {
     let mut out = Image::new(w, h);
     let wu = w as usize;
     par_rows(&mut out.data, wu * 4, |y0, band| {
-        for (i, px) in band.chunks_exact_mut(4).enumerate() {
+        for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (i % wu, y0 + i / wu);
             let depth = -rounded_rect_sd(x as f32 + 0.5 - hw, y as f32 + 0.5 - hh, hw, hh, r);
             let cov = |a: f32| (depth - a + 0.5).clamp(0.0, 1.0);
@@ -380,7 +380,7 @@ pub fn torn_edge(img: &Image, p: &TornEdgeParams) -> Image {
     let sd = p.sides;
     let mut out = img.clone();
     par_rows(&mut out.data, w * 4, |y0, band| {
-        for (i, px) in band.chunks_exact_mut(4).enumerate() {
+        for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (i % w, y0 + i / w);
             let near = (sd.top && y < reach)
                 || (sd.bottom && h - y <= reach)
@@ -450,7 +450,7 @@ pub fn fade_edge(img: &Image, p: &FadeEdgeParams) -> Image {
     let f = |d: f32| smoothstep(d / size);
     let mut out = img.clone();
     par_rows(&mut out.data, w * 4, |y0, band| {
-        for (i, px) in band.chunks_exact_mut(4).enumerate() {
+        for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = ((i % w) as f32 + 0.5, (y0 + i / w) as f32 + 0.5);
             let mut k = 1.0f32;
             if p.sides.top {
@@ -510,7 +510,7 @@ pub fn reflection(img: &Image, p: &ReflectionParams) -> Image {
         let src = &img.data[(h - 1 - i) as usize * rl..(h - i) as usize * rl];
         let dy = (h + p.gap + i) as usize;
         let dst = &mut out.data[dy * rl..(dy + 1) * rl];
-        for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
             d.copy_from_slice(&scale_px([s[0], s[1], s[2], s[3]], k));
         }
     }
@@ -853,7 +853,9 @@ pub fn sketch(img: &Image, p: &SketchParams) -> Image {
     // Luma over white, lightly smoothed to tame noise.
     let lum: Vec<u8> = img
         .data
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let ia = 255 - p[3];
             super::luma(p[0].saturating_add(ia), p[1].saturating_add(ia), p[2].saturating_add(ia))
@@ -872,7 +874,7 @@ pub fn sketch(img: &Image, p: &SketchParams) -> Image {
         .collect();
     let mut out = img.clone();
     par_rows(&mut out.data, w * 4, |y0, band| {
-        for (i, px) in band.chunks_exact_mut(4).enumerate() {
+        for (i, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (i % w, y0 + i / w);
             let rm = &lum[y.saturating_sub(1) * w..][..w];
             let r0 = &lum[y * w..][..w];

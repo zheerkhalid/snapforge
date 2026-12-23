@@ -424,23 +424,30 @@ pub fn open_files(paths: Vec<PathBuf>) {
     }
 }
 
-/// Show the editor (empty if no tabs).
 /// Tabs with changes that were never saved (all workspaces), as of the editor's last
 /// frame. The editor window only hides on close, so the app asks before exiting.
 static UNSAVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The project in the video editor has unsaved changes.
+static UNSAVED_VIDEO: AtomicBool = AtomicBool::new(false);
 
+/// Pictures and video projects that would lose changes if the app ended now.
 pub fn unsaved_count() -> usize {
     if is_running() {
-        UNSAVED.load(Ordering::Acquire)
+        UNSAVED.load(Ordering::Acquire) + UNSAVED_VIDEO.load(Ordering::Acquire) as usize
     } else {
         0
     }
+}
+
+pub(crate) fn set_unsaved_video(unsaved: bool) {
+    UNSAVED_VIDEO.store(unsaved, Ordering::Release);
 }
 
 pub(crate) fn set_unsaved_count(n: usize) {
     UNSAVED.store(n, Ordering::Release);
 }
 
+/// Show the editor (empty if no tabs).
 pub fn show() {
     START_HIDDEN.store(false, Ordering::Release);
     send(EditorMsg::Show, true);

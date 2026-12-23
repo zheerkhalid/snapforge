@@ -134,7 +134,7 @@ pub fn grab(rect: Rect, include_cursor: bool) -> Result<Image, CaptureError> {
         cursor::draw_on_dc(dib.dc, rect.x, rect.y);
     }
     let px = dib.pixels_mut();
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         p[3] = 255;
     }
     Ok(Image::from_bgra(rect.w as u32, rect.h as u32, px.to_vec()))

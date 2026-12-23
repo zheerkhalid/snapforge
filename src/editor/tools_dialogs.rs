@@ -474,7 +474,7 @@ impl CombineDlg {
             preview: None,
             generation: 0,
             shown: 0,
-            changed_at: Some(Instant::now() - DEBOUNCE),
+            changed_at: Some(Instant::now().checked_sub(DEBOUNCE).unwrap_or_else(Instant::now)),
             requested: None,
             running: None,
         }

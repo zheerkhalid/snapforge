@@ -437,7 +437,7 @@ mod tests {
     fn noisy(w: u32, h: u32, seed: u32) -> Image {
         let mut img = Image::new(w, h);
         let mut s = seed.wrapping_mul(2654435761).max(1);
-        for px in img.data.chunks_exact_mut(4) {
+        for px in img.data.as_chunks_mut::<4>().0 {
             s ^= s << 13;
             s ^= s >> 17;
             s ^= s << 5;

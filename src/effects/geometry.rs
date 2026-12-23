@@ -217,7 +217,7 @@ fn resize_nearest(img: &Image, w: u32, h: u32) -> Image {
         for (r, row) in band.chunks_exact_mut(w as usize * 4).enumerate() {
             let sy = (((y0 + r) as u64 * 2 + 1) * sh / (2 * h as u64)) as usize;
             let src = &img.data[sy * sw * 4..(sy + 1) * sw * 4];
-            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let s = xs[x] * 4;
                 px.copy_from_slice(&src[s..s + 4]);
             }
@@ -280,7 +280,7 @@ fn resample_h(img: &Image, out_w: u32, filter: ResampleFilter) -> Image {
     par_rows(&mut out.data, out_w as usize * 4, |y0, band| {
         for (r, row) in band.chunks_exact_mut(out_w as usize * 4).enumerate() {
             let src = &img.data[(y0 + r) * sw * 4..(y0 + r + 1) * sw * 4];
-            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let ws = &wt.w[x * wt.ksize..x * wt.ksize + wt.len[x]];
                 let s0 = wt.start[x] * 4;
                 let mut acc = [1i32 << (PREC - 1); 4];
@@ -327,7 +327,7 @@ fn resample_v(img: &Image, out_h: u32, filter: ResampleFilter) -> Image {
 fn fix_premul(img: &mut Image) {
     let rl = img.width as usize * 4;
     par_rows(&mut img.data, rl, |_, band| {
-        for px in band.chunks_exact_mut(4) {
+        for px in band.as_chunks_mut::<4>().0 {
             let a = px[3];
             px[0] = px[0].min(a);
             px[1] = px[1].min(a);
@@ -501,7 +501,7 @@ pub fn rotate(img: &Image, p: &RotateParams) -> Image {
     par_rows(&mut out.data, nw as usize * 4, |y0, band| {
         for (r, row) in band.chunks_exact_mut(nw as usize * 4).enumerate() {
             let dy = (y0 + r) as f64 + 0.5 - ocy;
-            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let dx = x as f64 + 0.5 - ocx;
                 // Inverse rotation (clockwise on screen with y down).
                 let sx = dx * cos + dy * sin + scx - 0.5;

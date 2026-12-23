@@ -590,17 +590,17 @@ impl Session {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button(t("ve-save")).clicked() {
-                        self.confirm_close = false;
                         if self.save_project(false) {
-                            self.close = true;
+                            self.leave_project();
+                        } else {
+                            self.stay_in_project();
                         }
                     }
                     if ui.button(t("ve-dont-save")).clicked() {
-                        self.confirm_close = false;
-                        self.close = true;
+                        self.leave_project();
                     }
                     if ui.button(t("ve-cancel")).clicked() {
-                        self.confirm_close = false;
+                        self.stay_in_project();
                     }
                 });
             });

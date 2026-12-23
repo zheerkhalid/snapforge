@@ -311,7 +311,7 @@ pub fn render(dib: &mut Dib, v: &View, cache: &mut IconCache) {
     }
     // GDI text leaves alpha at 0; the window ignores alpha, but keep the buffer opaque
     // for previews.
-    for px in dib.bytes().chunks_exact_mut(4) {
+    for px in dib.bytes().as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
 }

@@ -14,7 +14,6 @@ use crate::settings;
 use anyhow::{Context, Result};
 use std::cell::RefCell;
 use std::path::PathBuf;
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
@@ -58,7 +57,7 @@ fn load_app_icon(size: i32) -> HICON {
     // SAFETY: loads icon resource 1 from our own module; MAKEINTRESOURCE(1).
     unsafe {
         let Ok(hinst) = GetModuleHandleW(None) else { return HICON::default() };
-        match LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, size, size, LR_DEFAULTCOLOR) {
+        match LoadImageW(hinst, crate::common::win::resource_id(1), IMAGE_ICON, size, size, LR_DEFAULTCOLOR) {
             Ok(h) => HICON(h.0),
             Err(e) => {
                 log::warn!("tray: icon resource not found: {e}");

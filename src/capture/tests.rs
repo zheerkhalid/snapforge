@@ -153,7 +153,7 @@ fn auto_grabs_a_monitor() {
     assert!(!img.has_transparency());
     // The desktop is never a single flat colour in a real session.
     let first = img.pixel(0, 0);
-    assert!(img.data.chunks_exact(4).any(|px| px != first), "monitor capture is uniform");
+    assert!(img.data.as_chunks::<4>().0.iter().any(|px| *px != first), "monitor capture is uniform");
 }
 
 #[test]

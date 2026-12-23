@@ -119,7 +119,7 @@ fn render(text: &str, size_px: u32, bold: bool, max_px: u32) -> Option<Rendered>
                 let _ = GdiFlush();
                 let src = std::slice::from_raw_parts(bits as *const u8, width * height * 4);
                 let mut pixels = Vec::with_capacity(width * height * 4);
-                for px in src.chunks_exact(4) {
+                for px in src.as_chunks::<4>().0 {
                     // Grey-scale anti-aliasing: any channel is the coverage.
                     // A mild curve thins the edges to match egui's own text weight.
                     let c = px[0].max(px[1]).max(px[2]);
@@ -231,7 +231,7 @@ mod tests {
         let r = render("بەڵگەنامەکان ڕاپۆرت", 20, false, 2000).expect("rendered");
         assert!(r.width > 40 && r.height >= 18, "{}x{}", r.width, r.height);
         assert!(!r.cut);
-        let ink = r.pixels.chunks_exact(4).filter(|p| p[3] > 128).count();
+        let ink = r.pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 128).count();
         assert!(ink > 50, "expected visible letters, got {ink} dark pixels");
     }
 

@@ -452,7 +452,7 @@ fn draw_text(dst: &mut [u8], w: i32, h: i32, r: RECT, text: &str, px: i32, color
     }
     let m = mask.data();
     let a = color[3] as u32;
-    for (d, s) in dst.chunks_exact_mut(4).zip(m.chunks_exact(4)) {
+    for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(m.as_chunks::<4>().0) {
         let cov = s[1] as u32 * a / 255;
         if cov == 0 {
             continue;
@@ -530,7 +530,7 @@ fn paint_bar() {
     let Some(mut dib) = Dib::new(l.w, l.h) else { return };
     {
         let d = dib.data();
-        for (o, s) in d.chunks_exact_mut(4).zip(pm.data().chunks_exact(4)) {
+        for (o, s) in d.as_chunks_mut::<4>().0.iter_mut().zip(pm.data().as_chunks::<4>().0) {
             o.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
         }
     }

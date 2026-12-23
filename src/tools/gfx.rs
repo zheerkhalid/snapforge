@@ -219,7 +219,7 @@ pub fn fill_rect_raw(dib: &mut Dib, r: Rect, bgra: [u8; 4]) {
     let data = dib.data_mut();
     for y in r.y..r.bottom() {
         let row = &mut data[y as usize * stride + r.x as usize * 4..y as usize * stride + r.right() as usize * 4];
-        for px in row.chunks_exact_mut(4) {
+        for px in row.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&bgra);
         }
     }
@@ -517,7 +517,7 @@ impl Grabber {
             // Off-screen or secure desktop: show black rather than stale pixels.
             dib.clear();
         }
-        for px in dib.data_mut().chunks_exact_mut(4) {
+        for px in dib.data_mut().as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
         Some(dib)

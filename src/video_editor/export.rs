@@ -85,11 +85,7 @@ pub fn spawn(req: ExportRequest, wake: impl Fn() + Send + 'static) -> ExportJob 
     let (tx, rx) = channel();
     let p = progress.clone();
     let res = std::thread::Builder::new().name("video-export".into()).spawn(move || {
-        let out = run(&req, &p, &wake).map_err(|e| format!("{e:#}"));
-        if !matches!(out, Ok(Outcome::Done(_))) {
-            let _ = std::fs::remove_file(&req.path);
-        }
-        let _ = tx.send(out);
+        let _ = tx.send(run(&req, &p, &wake).map_err(|e| format!("{e:#}")));
         wake();
     });
     if let Err(e) = res {
@@ -98,13 +94,38 @@ pub fn spawn(req: ExportRequest, wake: impl Fn() + Send + 'static) -> ExportJob 
     ExportJob { progress, rx }
 }
 
-/// Run an export synchronously (on the calling thread).
+/// Run an export synchronously (on the calling thread). It is written next to the target
+/// and moved there when complete: a cancelled or failed export leaves an older file alone.
 pub fn run(req: &ExportRequest, progress: &Progress, wake: &dyn Fn()) -> Result<Outcome> {
     let _mf = mf::init()?;
-    match req.format {
-        Format::Mp4 { width, fps, bitrate } => export_mp4(req, width, fps, bitrate, progress, wake),
-        Format::Gif { width, opts } => export_gif(req, width, opts, progress, wake),
+    let tmp = part_path(&req.path);
+    let result = match req.format {
+        Format::Mp4 { width, fps, bitrate } => export_mp4(req, &tmp, width, fps, bitrate, progress, wake),
+        Format::Gif { width, opts } => export_gif(req, &tmp, width, opts, progress, wake),
+    };
+    match result {
+        Ok(Outcome::Done(_)) => move_into_place(&tmp, &req.path).map(Outcome::Done),
+        other => {
+            let _ = std::fs::remove_file(&tmp);
+            other
+        }
     }
+}
+
+/// Where an export is written until it is complete: `clip.mp4` -> `clip.part.mp4`.
+fn part_path(path: &Path) -> PathBuf {
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    path.with_extension(format!("part.{ext}"))
+}
+
+/// Replace `dst` with the finished export. When it is in use (open in a player), the export
+/// keeps a free name next to it. Returns where it is now.
+fn move_into_place(tmp: &Path, dst: &Path) -> Result<PathBuf> {
+    let Err(e) = std::fs::rename(tmp, dst) else { return Ok(dst.to_path_buf()) };
+    let other = crate::recorder::journal::unique_path(dst);
+    log::warn!("video editor: could not replace {} ({e}); using {}", dst.display(), other.display());
+    std::fs::rename(tmp, &other).with_context(|| format!("could not write {}", other.display()))?;
+    Ok(other)
 }
 
 /// Sequential access to "the frame shown at source time t", seeking only on jumps.
@@ -219,6 +240,7 @@ fn output_audio(tl: &Timeline, pcm: &mut PcmCursor, a: i64, b: i64) -> Result<Ve
 
 fn export_mp4(
     req: &ExportRequest,
+    tmp: &Path,
     width: u32,
     fps: f64,
     bitrate: u32,
@@ -249,7 +271,7 @@ fn export_mp4(
         audio: pcm.as_ref().map(|p| (p.rate(), p.channels())),
         hardware: req.hardware,
     };
-    let mut writer = Mp4Writer::create(&req.path, cfg)?;
+    let mut writer = Mp4Writer::create(tmp, cfg)?;
     if !writer.has_audio() {
         pcm = None;
     }
@@ -286,6 +308,7 @@ fn export_mp4(
 
 fn export_gif(
     req: &ExportRequest,
+    tmp: &Path,
     width: u32,
     opts: GifOptions,
     progress: &Progress,
@@ -294,38 +317,24 @@ fn export_gif(
     let mut comp = open_composer(req, width, false)?;
     let fps = if opts.fps.is_finite() { opts.fps.clamp(1.0, 50.0) } else { 10.0 } as f64;
     let total = ((comp.tl.duration_ms as f64) * fps / 1000.0).ceil().max(1.0) as u64;
-    let tmp = req.path.with_extension("gif.part");
-    let file = std::fs::File::create(&tmp).with_context(|| format!("could not create {}", tmp.display()))?;
-    let result = (|| -> Result<Outcome> {
-        let mut g = GifWriter::new(std::io::BufWriter::new(file), comp.w, comp.h, opts)?;
-        let mut last_wake = std::time::Instant::now();
-        for n in 0..total {
-            if progress.cancelled() {
-                return Ok(Outcome::Cancelled);
-            }
-            let out_ms = (n as f64 * 1000.0 / fps) as u64;
-            g.add_frame(&comp.frame(out_ms)?)?;
-            progress.set(n + 1, total);
-            if last_wake.elapsed().as_millis() > 100 {
-                wake();
-                last_wake = std::time::Instant::now();
-            }
+    let file = std::fs::File::create(tmp).with_context(|| format!("could not create {}", tmp.display()))?;
+    let mut g = GifWriter::new(std::io::BufWriter::new(file), comp.w, comp.h, opts)?;
+    let mut last_wake = std::time::Instant::now();
+    for n in 0..total {
+        if progress.cancelled() {
+            return Ok(Outcome::Cancelled);
         }
-        let mut w = g.finish()?;
-        std::io::Write::flush(&mut w)?;
-        Ok(Outcome::Done(req.path.clone()))
-    })();
-    match result {
-        Ok(Outcome::Done(p)) => {
-            let _ = std::fs::remove_file(&p);
-            std::fs::rename(&tmp, &p).with_context(|| format!("could not write {}", p.display()))?;
-            Ok(Outcome::Done(p))
-        }
-        other => {
-            let _ = std::fs::remove_file(&tmp);
-            other
+        let out_ms = (n as f64 * 1000.0 / fps) as u64;
+        g.add_frame(&comp.frame(out_ms)?)?;
+        progress.set(n + 1, total);
+        if last_wake.elapsed().as_millis() > 100 {
+            wake();
+            last_wake = std::time::Instant::now();
         }
     }
+    let mut w = g.finish()?;
+    std::io::Write::flush(&mut w)?;
+    Ok(Outcome::Done(req.path.clone()))
 }
 
 /// The composed output frame at output time `out_ms`, at the source resolution (for "Save
@@ -348,6 +357,44 @@ pub fn render_still(source: &Path, edit: &EditState, out_ms: u64) -> Result<Imag
 mod tests {
     use super::super::model::{Anchor, TitleCard};
     use super::*;
+
+    #[test]
+    fn a_failed_export_keeps_the_older_file() {
+        let dir = std::env::temp_dir().join(format!("sf-ve-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        for ext in ["mp4", "gif"] {
+            let path = dir.join(format!("old.{ext}"));
+            std::fs::write(&path, b"precious").expect("write");
+            let format = match ext {
+                "mp4" => Format::Mp4 { width: 320, fps: 0.0, bitrate: 0 },
+                _ => Format::Gif { width: 160, opts: GifOptions::default() },
+            };
+            // The source cannot be opened, so the export fails.
+            let req = ExportRequest {
+                source: dir.join("missing.mp4"),
+                edit: EditState::new(1_000),
+                format,
+                path: path.clone(),
+                hardware: false,
+            };
+            let job = spawn(req, || {});
+            let res = job.rx.recv_timeout(std::time::Duration::from_secs(60)).expect("finished");
+            assert!(res.is_err());
+            assert_eq!(std::fs::read(&path).expect("still there"), b"precious");
+        }
+        // A finished one replaces it, or takes a free name while the old one is in use.
+        let (path, tmp) = (dir.join("old.gif"), part_path(&dir.join("old.gif")));
+        assert_eq!(tmp, dir.join("old.part.gif"));
+        std::fs::write(&tmp, b"new").expect("write");
+        assert_eq!(move_into_place(&tmp, &path).expect("move"), path);
+        assert_eq!(std::fs::read(&path).expect("read"), b"new");
+        use std::os::windows::fs::OpenOptionsExt;
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).expect("lock");
+        std::fs::write(&tmp, b"newer").expect("write");
+        assert_eq!(move_into_place(&tmp, &path).expect("move"), dir.join("old (2).gif"));
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     #[ignore = "needs Media Foundation with an H.264 encoder (run with --ignored)"]

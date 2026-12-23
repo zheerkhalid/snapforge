@@ -49,7 +49,7 @@ pub fn build_dibv5(img: &Image) -> Vec<u8> {
     debug_assert_eq!(v.len(), V5_SIZE);
     let rgba = img.to_rgba_straight();
     for y in (0..h).rev() {
-        for px in rgba[y * w * 4..(y + 1) * w * 4].chunks_exact(4) {
+        for px in rgba[y * w * 4..(y + 1) * w * 4].as_chunks::<4>().0 {
             v.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
         }
     }
@@ -75,7 +75,7 @@ pub fn build_dib24(img: &Image) -> Vec<u8> {
     let rgb = img.to_rgb_over_white();
     for y in (0..h).rev() {
         let start = v.len();
-        for px in rgb[y * w * 3..(y + 1) * w * 3].chunks_exact(3) {
+        for px in rgb[y * w * 3..(y + 1) * w * 3].as_chunks::<3>().0 {
             v.extend_from_slice(&[px[2], px[1], px[0]]);
         }
         v.resize(start + stride, 0);
@@ -86,7 +86,7 @@ pub fn build_dib24(img: &Image) -> Vec<u8> {
 /// BGRX pixels composited over white, top-down (for StretchDIBits with a negative height).
 pub fn bgrx_over_white(img: &Image) -> Vec<u8> {
     let mut out = Vec::with_capacity(img.data.len());
-    for px in img.data.chunks_exact(4) {
+    for px in img.data.as_chunks::<4>().0 {
         let ia = 255 - px[3] as u32;
         out.extend_from_slice(&[
             (px[0] as u32 + ia).min(255) as u8,
@@ -216,7 +216,7 @@ pub fn parse_dib(b: &[u8]) -> Result<Image> {
         }
     }
     if bpp == 32 && !alpha_seen {
-        for p in rgba.chunks_exact_mut(4) {
+        for p in rgba.as_chunks_mut::<4>().0 {
             p[3] = 255;
         }
     }

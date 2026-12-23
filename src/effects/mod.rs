@@ -239,7 +239,7 @@ pub(crate) fn par_rows<T: Send>(data: &mut [T], row_len: usize, f: impl Fn(usize
 pub(crate) fn map_pixels(img: &Image, f: impl Fn([u8; 4]) -> [u8; 4] + Sync) -> Image {
     let mut out = img.clone();
     par_rows(&mut out.data, img.width as usize * 4, |_, band| {
-        for px in band.chunks_exact_mut(4) {
+        for px in band.as_chunks_mut::<4>().0 {
             let o = f([px[0], px[1], px[2], px[3]]);
             px.copy_from_slice(&o);
         }
@@ -328,7 +328,7 @@ pub(crate) fn composite(dst: &mut Image, src: &Image, x: i32, y: i32, opacity: u
             let sx0 = (r.x - x) as usize;
             let srow = &src.data[(sy as usize * sw + sx0) * 4..(sy as usize * sw + sx0 + r.w as usize) * 4];
             let drow = &mut row[r.x as usize * 4..r.right() as usize * 4];
-            for (d, s) in drow.chunks_exact_mut(4).zip(srow.chunks_exact(4)) {
+            for (d, s) in drow.as_chunks_mut::<4>().0.iter_mut().zip(srow.as_chunks::<4>().0) {
                 let s = scale_px([s[0], s[1], s[2], s[3]], k);
                 if s[3] == 0 && s[0] == 0 && s[1] == 0 && s[2] == 0 {
                     continue;

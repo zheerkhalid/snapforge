@@ -96,7 +96,7 @@ pub fn encode(img: &Image, format: ImageFormat, quality: u8) -> Result<Vec<u8>> 
 /// GIF only has 1-bit transparency: alpha < 128 becomes fully transparent, the rest opaque.
 fn gif_pixels(img: &Image) -> Vec<u8> {
     let mut rgba = img.to_rgba_straight();
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         if px[3] < 128 {
             px.copy_from_slice(&[0, 0, 0, 0]);
         } else {
@@ -205,7 +205,7 @@ fn decode_webp(data: &[u8]) -> Result<Image> {
     if img.is_alpha() {
         Ok(Image::from_rgba_straight(w, h, &img))
     } else {
-        let rgba: Vec<u8> = img.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        let rgba: Vec<u8> = img.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
         Ok(Image::from_rgba_straight(w, h, &rgba))
     }
 }
@@ -243,7 +243,7 @@ mod tests {
 
     fn over_white(img: &Image) -> Image {
         let rgb = img.to_rgb_over_white();
-        let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        let rgba: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
         Image::from_rgba_straight(img.width, img.height, &rgba)
     }
 

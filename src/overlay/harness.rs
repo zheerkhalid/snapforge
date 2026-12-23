@@ -122,7 +122,11 @@ fn snapshots() {
     // Countdown frame.
     let mut painter = super::countdown::Painter::new(240, 144).expect("painter");
     let pm = painter.frame(3, 0.35).expect("frame");
-    let img = Image::from_bgra(240, 240, pm.data().chunks_exact(4).flat_map(|c| [c[2], c[1], c[0], c[3]]).collect());
+    let img = Image::from_bgra(
+        240,
+        240,
+        pm.data().as_chunks::<4>().0.iter().flat_map(|c| [c[2], c[1], c[0], c[3]]).collect(),
+    );
     // Composite over a mid-grey so the translucency is visible.
     let mut bg = Image::filled(260, 260, [120, 120, 120, 255]);
     bg.draw_over(&img, 10, 10);

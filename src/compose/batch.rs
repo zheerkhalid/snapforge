@@ -330,7 +330,7 @@ fn draw_slice(hdc: HDC, img: &Image, s: &PrintSlice) -> Result<()> {
     let part = img.crop(Rect::new(0, s.y0 as i32, img.width as i32, (s.y1 - s.y0) as i32));
     let rgb = part.to_rgb_over_white();
     let mut bgrx = Vec::with_capacity(part.len_px() * 4);
-    for p in rgb.chunks_exact(3) {
+    for p in rgb.as_chunks::<3>().0 {
         bgrx.extend_from_slice(&[p[2], p[1], p[0], 0]);
     }
     let bmi = BITMAPINFO {

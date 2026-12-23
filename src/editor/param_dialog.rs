@@ -125,7 +125,7 @@ impl EffectDialog {
             proxy_size: [0.0, 0.0],
             generation: 1,
             shown_generation: 0,
-            changed_at: Some(Instant::now() - DEBOUNCE),
+            changed_at: Some(Instant::now().checked_sub(DEBOUNCE).unwrap_or_else(Instant::now)),
             compare: false,
         }
     }

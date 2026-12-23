@@ -166,9 +166,10 @@ impl Store {
         self.dir.join(INDEX_FILE)
     }
 
-    /// Read the index. A missing file is an empty history and so is a damaged one (the
-    /// entries that can still be read are kept); only a file that cannot be read at all
-    /// right now is an error, so a later write does not wipe it.
+    /// Read the index (with the lock held). A missing file is an empty history. A damaged
+    /// one is set aside and rebuilt from the picture files in the folder; single entries
+    /// that cannot be read are skipped. Only a file that cannot be read at all right now is
+    /// an error, so a later write does not wipe it.
     fn load(&self) -> Result<Index> {
         let path = self.index_path();
         let data = match std::fs::read(&path) {
@@ -177,8 +178,11 @@ impl Store {
             Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
         };
         let Ok(root) = serde_json::from_slice::<serde_json::Value>(&data) else {
-            log::warn!("history: the index file is damaged; starting an empty history");
-            return Ok(Index::default());
+            let index = self.rebuild();
+            log::warn!("history: the index file is damaged; {} pictures found again", index.entries.len());
+            let _ = std::fs::write(path.with_extension("json.bad"), &data);
+            self.save(&index)?;
+            return Ok(index);
         };
         let mut entries: Vec<Entry> = root
             .get("entries")
@@ -193,6 +197,33 @@ impl Store {
         let next_id = root.get("next_id").and_then(|v| v.as_u64()).unwrap_or(0);
         let next_id = entries.iter().map(|e| e.id + 1).fold(next_id.max(1), u64::max);
         Ok(Index { next_id, entries })
+    }
+
+    /// The entries of the pictures the store kept itself, oldest first, from their file
+    /// names and headers (capture mode and recognized text are lost).
+    fn rebuild(&self) -> Index {
+        let mut found: Vec<(u64, u32, Entry)> = std::fs::read_dir(&self.dir)
+            .map(|list| list.flatten().filter_map(|f| self.entry_from_file(&f.path())).collect())
+            .unwrap_or_default();
+        found.sort_by_key(|(time, n, _)| (*time, *n));
+        let entries: Vec<Entry> = (1u64..).zip(found).map(|(id, (_, _, e))| Entry { id, ..e }).collect();
+        Index { next_id: entries.len() as u64 + 1, entries }
+    }
+
+    fn entry_from_file(&self, path: &Path) -> Option<(u64, u32, Entry)> {
+        let (time, n) = parse_own_name(path)?;
+        let (width, height) = image::image_dimensions(path).ok()?;
+        let entry = Entry {
+            id: 0,
+            time,
+            width,
+            height,
+            mode: String::new(),
+            path: path.to_path_buf(),
+            owned: true,
+            text: None,
+        };
+        Some((time, n, entry))
     }
 
     fn save(&self, index: &Index) -> Result<()> {
@@ -372,6 +403,21 @@ impl Store {
 /// The app's history folder.
 pub fn dir() -> PathBuf {
     settings::dir().join("history")
+}
+
+/// Capture time and number from a name the store gave: `cap-<unix time>-<n>.png`.
+fn parse_own_name(path: &Path) -> Option<(u64, u32)> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    let (time, n) = name.strip_prefix(OWNED_PREFIX)?.strip_suffix(".png")?.split_once('-')?;
+    Some((time.parse().ok()?, n.parse().ok()?))
+}
+
+/// When a picture that belongs to the history was captured (`YYYY-MM-DD HH:MM`); `None`
+/// for every other file. Such a file is deleted with its history entry, so nothing the
+/// user wants to keep may be saved into it.
+pub fn own_file_time(path: &Path) -> Option<String> {
+    let (time, _) = parse_own_name(path)?;
+    path.parent().is_some_and(|p| same_path(p, &dir())).then(|| local_time_text(time))
 }
 
 fn store() -> Store {
@@ -650,19 +696,51 @@ mod tests {
         s.record(&img(), "region", None, 50).expect("record");
         let index = t.0.join("history").join(INDEX_FILE);
         std::fs::write(&index, b"{ this is not json \xff\xfe").expect("write");
-        assert!(s.entries().is_empty());
-        assert!(!s.remove(1).expect("remove"));
-        // Recording starts a fresh index and never reuses the name of a file that is there.
+        // The kept picture is found again.
+        let found = s.entries();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].owned && found[0].path.is_file());
+        assert!(!s.remove(99).expect("remove"));
+        // Recording goes on from there and never reuses the name of a file that is there.
         let id = s.record(&img(), "window", None, 50).expect("record").expect("id");
         let list = s.entries();
-        assert_eq!(list.len(), 1);
+        assert_eq!(list.len(), 2);
         assert_eq!(list[0].id, id);
+        assert_ne!(list[1].id, id);
         let pngs = std::fs::read_dir(t.0.join("history"))
             .expect("dir")
             .flatten()
             .filter(|f| f.path().extension().is_some_and(|e| e == "png"))
             .count();
         assert_eq!(pngs, 2, "the earlier capture's file was not overwritten");
+    }
+
+    #[test]
+    fn a_damaged_index_is_rebuilt_from_the_kept_pictures() {
+        let t = Temp::new("rebuild");
+        let s = t.store();
+        for _ in 0..3 {
+            s.record(&img(), "region", None, 50).expect("record");
+        }
+        let before: Vec<PathBuf> = s.entries().into_iter().map(|e| e.path).collect();
+        let index = t.0.join("history").join(INDEX_FILE);
+        std::fs::write(&index, b"{ \"entries\": [ {").expect("damage");
+        let list = s.entries();
+        assert_eq!(list.iter().map(|e| e.path.clone()).collect::<Vec<_>>(), before);
+        assert!(list.iter().all(|e| e.owned && (e.width, e.height) == (8, 6)));
+        assert!(index.with_extension("json.bad").is_file(), "the damaged file is kept");
+        // Usable again: the next capture is added, nothing is lost.
+        s.record(&img(), "region", None, 50).expect("record");
+        assert_eq!(s.entries().len(), 4);
+    }
+
+    #[test]
+    fn only_the_stores_own_names_count_as_own_files() {
+        assert_eq!(parse_own_name(Path::new(r"C:\h\cap-1700000000-2.png")), Some((1_700_000_000, 2)));
+        assert_eq!(parse_own_name(Path::new(r"C:\h\cap-holiday.png")), None);
+        assert_eq!(parse_own_name(Path::new(r"C:\h\shot.png")), None);
+        assert!(own_file_time(&dir().join("cap-1700000000-1.png")).is_some());
+        assert!(own_file_time(Path::new(r"C:\elsewhere\cap-1700000000-1.png")).is_none());
     }
 
     #[test]

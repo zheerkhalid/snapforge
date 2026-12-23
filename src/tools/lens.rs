@@ -97,7 +97,7 @@ pub fn magnify(
             (y, y, 0)
         };
         let row = &mut out[(oy * w * 4) as usize..((oy + 1) * w * 4) as usize];
-        for (o, &(x0, x1, fx)) in row.chunks_exact_mut(4).zip(&cols) {
+        for (o, &(x0, x1, fx)) in row.as_chunks_mut::<4>().0.iter_mut().zip(&cols) {
             let mut c = if fx == 0 && fy == 0 {
                 px(x0, y0)
             } else {
@@ -323,7 +323,7 @@ mod tests {
         // Uniform source stays uniform.
         let flat = Image::filled(8, 8, [10, 20, 30, 255]);
         magnify(&flat, r, Point::new(104, 204), 3.0, LensOptions { smooth: true, negative: false }, &mut out, w, h);
-        assert!(out.chunks_exact(4).all(|p| p == [10, 20, 30, 255]));
+        assert!(out.as_chunks::<4>().0.iter().all(|p| *p == [10, 20, 30, 255]));
     }
 
     #[test]

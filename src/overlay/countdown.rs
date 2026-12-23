@@ -264,7 +264,7 @@ impl Painter {
         // White text through the GDI coverage mask.
         self.text_mask(number);
         let mask = self.text.data();
-        for (px, m) in pm.data_mut().chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+        for (px, m) in pm.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(mask.as_chunks::<4>().0) {
             let cov = m[1] as u32;
             if cov == 0 {
                 continue;
@@ -281,7 +281,7 @@ impl Painter {
             return;
         };
         // RGBA → BGRA (both premultiplied).
-        for (d, s) in self.dib.data_mut().chunks_exact_mut(4).zip(pm.data().chunks_exact(4)) {
+        for (d, s) in self.dib.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(pm.data().as_chunks::<4>().0) {
             d.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
         }
         let dst = POINT { x: r.x, y: r.y };
