@@ -21,13 +21,14 @@ pub mod raster;
 pub mod render;
 pub mod sfcap;
 pub mod tools;
+pub mod transform;
 
 #[cfg(test)]
 mod edit_tests;
 #[cfg(test)]
 mod golden_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // The parts of the API the rest of the app reaches as `draw::…`.
 pub use edit::{
@@ -39,3 +40,4 @@ pub use raster::RasterCache;
 pub use render::{render, render_object, render_overlay, RenderOptions, View};
 pub use sfcap::{load_sfcap, save_sfcap, Meta};
 pub use tools::{create, create_picture, default_style, Tool, ToolOptions};
+pub use transform::{transform, Geometry};

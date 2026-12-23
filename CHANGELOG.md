@@ -4,6 +4,28 @@ All notable changes to SnapForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.4] - 2026-12-23
+
+### Fixed
+
+- **Annotations now stay on the picture when you change its shape.** After rotating,
+  flipping, resizing, changing the canvas or adding a border, shadow, caption or Beautify
+  background, arrows, texts, blurs and all other annotations stayed at their old place and
+  size. A blur could end up beside the private text it was hiding. They now move, turn and
+  scale with the picture, also when a strip is cut out or put in, and when only a selection
+  is flipped. Text turns too, but is never mirrored.
+- Cropping left the marked area of a magnifier behind.
+- One Undo takes back such a change together with its annotations, exactly as they were.
+  With very large pictures the undo memory could keep only half of such a step.
+- **Saving an annotated picture could overwrite an older project.** The editable `.sfcap`
+  copy next to the picture replaced any file of the same name, for example your own project
+  or the copy of another picture. It now gets a new name such as `shot (2).sfcap`. Saving
+  the same picture again while it is open updates that copy.
+
+### Added
+
+- Text that was turned with the picture has a round handle to turn it back.
+
 ## [0.2.3] - 2026-12-23
 
 ### Fixed

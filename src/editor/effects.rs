@@ -209,6 +209,11 @@ pub struct EffectCtx {
     pub background: [u8; 4],
 }
 
+/// How the picture's geometry changed: from the size before, the size after and the values
+/// the effect ran with. The annotations are moved the same way.
+pub type GeometryFn =
+    Arc<dyn Fn((u32, u32), (u32, u32), &ParamValues, &EffectCtx) -> Option<crate::draw::Geometry> + Send + Sync>;
+
 pub type ApplyFn = Arc<dyn Fn(&Image, &ParamValues, &EffectCtx) -> Image + Send + Sync>;
 
 #[derive(Clone)]
@@ -227,6 +232,8 @@ pub struct EffectDef {
     /// `None`: apply immediately (no dialog).
     pub params: Option<Vec<ParamDef>>,
     pub apply: ApplyFn,
+    /// Set by effects that move the picture's content (rotate, resize, a border around it).
+    pub geometry: Option<GeometryFn>,
     /// Not implemented yet: the dialog opens, but Apply only explains that.
     pub placeholder: bool,
 }
@@ -249,6 +256,7 @@ impl EffectDef {
             scope: Scope::SelectionOrImage,
             params: None,
             apply: Arc::new(apply),
+            geometry: None,
             placeholder: false,
         }
     }
@@ -262,6 +270,17 @@ impl EffectDef {
     }
     pub fn whole_image(mut self) -> Self {
         self.scope = Scope::WholeImage;
+        self
+    }
+    /// Say how the content moves, so that annotations stay on it.
+    pub fn moving(
+        mut self,
+        f: impl Fn((u32, u32), (u32, u32), &ParamValues, &EffectCtx) -> Option<crate::draw::Geometry>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.geometry = Some(Arc::new(f));
         self
     }
     pub fn menu_label(&self) -> String {

@@ -82,6 +82,8 @@ pub struct Document {
     pub workspace: u64,
     /// The `.sfcap` project this document was opened from or last saved to.
     pub project: Option<PathBuf>,
+    /// Image file and the project auto-saved with it: the next save updates that one.
+    pub autosaved: Option<(PathBuf, PathBuf)>,
     /// The file an unnamed document was read from (a picture of the capture history),
     /// so opening it again shows this tab. Save never writes to it.
     pub source: Option<PathBuf>,
@@ -154,6 +156,7 @@ impl Document {
             overlay: None,
             workspace: 0,
             project: None,
+            autosaved: None,
             source: None,
             live_before: None,
             selection_version: 0,
@@ -413,9 +416,10 @@ impl Document {
         }
     }
 
-    /// Join the step just recorded to the one before it, so one Undo takes both.
-    pub fn link_last_step(&mut self) {
-        self.history.link_top();
+    /// Join the next recorded step to the one before it, so one Undo takes both. Switch it
+    /// off again if that step may not have been recorded.
+    pub fn join_next_step(&mut self, on: bool) {
+        self.history.join_next(on);
     }
 
     /// Undo (`n > 0`) or redo (`n < 0`) up to `|n|` steps and return how many are left:
@@ -713,6 +717,12 @@ impl Document {
         self.path = Some(path);
         self.saved_revision = Some(revision);
         self.refresh_dirty();
+    }
+
+    /// Projects an auto-save next to `image_path` may replace.
+    pub fn own_projects(&self, image_path: &Path) -> super::jobs::OwnProjects {
+        let autosave = self.autosaved.as_ref().filter(|(image, _)| image == image_path).map(|(_, at)| at.clone());
+        super::jobs::OwnProjects { project: self.project.clone(), autosave }
     }
 
     /// Suggested file name for Save As.
@@ -1187,8 +1197,8 @@ mod tests {
         });
         let painted = (*d.image).clone();
         assert!(d.apply_image_edit("Crop", |img| img.crop(Rect::new(1, 1, 4, 4))));
+        d.join_next_step(true);
         d.record_overlay_step("Crop");
-        d.link_last_step();
         let cropped = (*d.image).clone();
         assert_eq!(d.history.undo_len(), 3);
         assert_eq!(d.history.undo_names().collect::<Vec<_>>(), ["Crop", "Paint"]);

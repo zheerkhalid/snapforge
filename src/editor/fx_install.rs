@@ -11,6 +11,7 @@
 use super::effects::{EffectCtx, EffectDef, EffectRegistry, MenuSlot, ParamDef, ParamKind, ParamValues};
 #[cfg(test)]
 use crate::common::Image;
+use crate::draw::Geometry;
 use crate::effects::text::{FontSpec, TextAlign};
 use crate::effects::{self as fx, Anchor, Color, Sides};
 use crate::i18n::{t, tf};
@@ -131,7 +132,8 @@ pub(crate) fn install(r: &mut EffectRegistry) {
                 .advanced(),
         ])
         .with_shortcut("Ctrl+R")
-        .whole_image(),
+        .whole_image()
+        .moving(|src, out, _, _| scaled(src, out)),
     );
     for (slot, key) in [(1u8, "Ctrl+1"), (2, "Ctrl+2"), (3, "Ctrl+3"), (4, "Ctrl+4")] {
         let pct = fx::quick_resize_percent(slot).unwrap_or(100.0);
@@ -150,7 +152,8 @@ pub(crate) fn install(r: &mut EffectRegistry) {
                 move |img, _, _| fx::quick_resize(img, slot),
             )
             .with_shortcut(key)
-            .whole_image(),
+            .whole_image()
+            .moving(|src, out, _, _| scaled(src, out)),
         );
     }
     r.register(
@@ -170,7 +173,11 @@ pub(crate) fn install(r: &mut EffectRegistry) {
             anchor_choice("anchor", Anchor::Center),
             ParamDef::color("fill", lbl("fx-canvas-fill"), [255, 255, 255, 0], true),
         ])
-        .whole_image(),
+        .whole_image()
+        .moving(|src, out, v, _| {
+            let (x, y) = anchor(v, "anchor").offset(out.0, out.1, src.0, src.1);
+            moved(x, y)
+        }),
     );
     r.register(
         EffectDef::new("image.expand_canvas", lbl("fx-expand-canvas"), I, "size", |img, v, ctx| {
@@ -192,7 +199,8 @@ pub(crate) fn install(r: &mut EffectRegistry) {
             ParamDef::int("bottom", lbl("fx-expand-bottom"), 0, 4000, 20).suffix(" px"),
             ParamDef::color("fill", lbl("fx-canvas-fill"), [255, 255, 255, 255], true),
         ])
-        .whole_image(),
+        .whole_image()
+        .moving(|_, _, v, ctx| moved(px(v, "left", ctx) as i32, px(v, "top", ctx) as i32)),
     );
 
     // ------------------------------------------------------------- Image ▸ rotate / flip
@@ -201,19 +209,22 @@ pub(crate) fn install(r: &mut EffectRegistry) {
             fx::rotate_quarter(img, fx::QuarterTurn::Cw270)
         })
         .with_shortcut("Ctrl+L")
-        .whole_image(),
+        .whole_image()
+        .moving(|src, out, _, _| Some(Geometry::rotate(270.0, src, out))),
     );
     r.register(
         EffectDef::new("image.rotate_right", lbl("fx-rotate-90"), I, "rotate", |img, _, _| {
             fx::rotate_quarter(img, fx::QuarterTurn::Cw90)
         })
-        .whole_image(),
+        .whole_image()
+        .moving(|src, out, _, _| Some(Geometry::rotate(90.0, src, out))),
     );
     r.register(
         EffectDef::new("image.rotate_180", lbl("fx-rotate-180"), I, "rotate", |img, _, _| {
             fx::rotate_quarter(img, fx::QuarterTurn::Cw180)
         })
-        .whole_image(),
+        .whole_image()
+        .moving(|src, out, _, _| Some(Geometry::rotate(180.0, src, out))),
     );
     r.register(
         EffectDef::new("image.rotate", lbl("fx-rotate-any"), I, "rotate", |img, v, _| {
@@ -223,12 +234,20 @@ pub(crate) fn install(r: &mut EffectRegistry) {
             ParamDef::float("angle", lbl("fx-rotate-angle"), -180.0, 180.0, 0.0).suffix("°"),
             ParamDef::color("fill", lbl("fx-canvas-fill"), [255, 255, 255, 0], true).advanced(),
         ])
-        .whole_image(),
+        .whole_image()
+        .moving(|src, out, v, _| {
+            let deg = v.f32("angle");
+            (deg != 0.0).then(|| Geometry::rotate(deg, src, out))
+        }),
     );
-    r.register(EffectDef::new("image.flip_h", lbl("fx-flip-horizontal"), I, "flip", |img, _, _| {
-        fx::flip_horizontal(img)
-    }));
-    r.register(EffectDef::new("image.flip_v", lbl("fx-flip-vertical"), I, "flip", |img, _, _| fx::flip_vertical(img)));
+    r.register(
+        EffectDef::new("image.flip_h", lbl("fx-flip-horizontal"), I, "flip", |img, _, _| fx::flip_horizontal(img))
+            .moving(|src, _, _, _| Some(Geometry::FlipH { sum: src.0 as f32 })),
+    );
+    r.register(
+        EffectDef::new("image.flip_v", lbl("fx-flip-vertical"), I, "flip", |img, _, _| fx::flip_vertical(img))
+            .moving(|src, _, _, _| Some(Geometry::FlipV { sum: src.1 as f32 })),
+    );
 
     // ------------------------------------------------------------- Image ▸ color
     let presets: Vec<String> =
@@ -355,7 +374,9 @@ pub(crate) fn install(r: &mut EffectRegistry) {
         ),
     ])
     .with_shortcut("Ctrl+B")
-    .whole_image();
+    .whole_image()
+    // The picture sits in the middle of the backdrop.
+    .moving(|src, out, _, _| moved(((out.0 - src.0) / 2) as i32, ((out.1 - src.1) / 2) as i32));
     beautify.icon = "✨";
     r.register(beautify);
     r.register(
@@ -371,7 +392,11 @@ pub(crate) fn install(r: &mut EffectRegistry) {
             ParamDef::int("corner_radius", lbl("fx-shadow-corner-radius"), 0, 200, 0).suffix(" px").advanced(),
             ParamDef::color("background", lbl("fx-param-background"), [255, 255, 255, 0], true).advanced(),
         ])
-        .whole_image(),
+        .whole_image()
+        .moving(|_, _, v, ctx| {
+            let (left, top, ..) = fx::shadow_margins(&shadow_params(v, ctx));
+            moved(left as i32, top as i32)
+        }),
     );
     r.register(
         EffectDef::new("effects.frame", lbl("fx-frame"), E, "decorate", |img, v, ctx| {
@@ -394,7 +419,8 @@ pub(crate) fn install(r: &mut EffectRegistry) {
             ParamDef::int("corner_radius", lbl("fx-frame-corner-radius"), 0, 200, 0).suffix(" px").advanced(),
             ParamDef::color("background", lbl("fx-param-background"), [255, 255, 255, 0], true).advanced(),
         ])
-        .whole_image(),
+        .whole_image()
+        .moving(|src, out, _, _| moved(((out.0 - src.0) / 2) as i32, ((out.1 - src.1) / 2) as i32)),
     );
     let mut torn = vec![
         ParamDef::bool("top", lbl("fx-side-top"), false),
@@ -412,14 +438,6 @@ pub(crate) fn install(r: &mut EffectRegistry) {
     ]);
     r.register(
         EffectDef::new("effects.torn_edge", lbl("fx-torn-edge"), E, "decorate", |img, v, ctx| {
-            let base = fx::TornEdgeParams::default();
-            let sh = &base.shadow;
-            let shadow = fx::ShadowParams {
-                offset_x: (sh.offset_x as f32 * ctx.scale).round() as i32,
-                offset_y: (sh.offset_y as f32 * ctx.scale).round() as i32,
-                blur: sh.blur * ctx.scale,
-                ..sh.clone()
-            };
             let p = fx::TornEdgeParams {
                 sides: sides(v),
                 depth: px1(v, "depth", ctx),
@@ -427,13 +445,17 @@ pub(crate) fn install(r: &mut EffectRegistry) {
                 seed: v.i32("seed").max(0) as u64,
                 paper_rim: v.bool("rim"),
                 shadow_enabled: v.bool("shadow"),
-                shadow,
+                shadow: torn_shadow(ctx),
                 background: color(v, "background"),
             };
             fx::torn_edge(img, &p)
         })
         .with_params(torn)
-        .whole_image(),
+        .whole_image()
+        .moving(|_, _, v, ctx| {
+            let (left, top, ..) = fx::shadow_margins(&torn_shadow(ctx));
+            v.bool("shadow").then(|| moved(left as i32, top as i32)).flatten()
+        }),
     );
     r.register(
         EffectDef::new("effects.round_corners", lbl("fx-round-corners"), E, "decorate", |img, v, ctx| {
@@ -576,8 +598,35 @@ pub(crate) fn install(r: &mut EffectRegistry) {
             ParamDef::color("border_color", lbl("fx-caption-border-color"), [200, 203, 208, 255], true).advanced(),
             ParamDef::int("border_width", lbl("fx-caption-border-width"), 0, 20, 1).suffix(" px").advanced(),
         ])
-        .whole_image(),
+        .whole_image()
+        .moving(|src, out, v, _| {
+            // The bar is above or below; a frame has the same width all around.
+            let side = ((out.0 - src.0) / 2) as i32;
+            let above = (out.1 - src.1) as i32 - side;
+            moved(side, if v.choice("position") == 0 { above } else { side })
+        }),
     );
+}
+
+/// The content was moved by whole pixels (`None`: it stayed where it was).
+fn moved(x: i32, y: i32) -> Option<Geometry> {
+    ((x, y) != (0, 0)).then_some(Geometry::Move { dx: x as f32, dy: y as f32 })
+}
+
+fn scaled(src: (u32, u32), out: (u32, u32)) -> Option<Geometry> {
+    let k = |a: u32, b: u32| b as f32 / a.max(1) as f32;
+    (src != out).then(|| Geometry::Scale { sx: k(src.0, out.0), sy: k(src.1, out.1) })
+}
+
+/// The shadow under a torn edge.
+fn torn_shadow(ctx: &EffectCtx) -> fx::ShadowParams {
+    let sh = fx::TornEdgeParams::default().shadow;
+    fx::ShadowParams {
+        offset_x: (sh.offset_x as f32 * ctx.scale).round() as i32,
+        offset_y: (sh.offset_y as f32 * ctx.scale).round() as i32,
+        blur: sh.blur * ctx.scale,
+        ..sh
+    }
 }
 
 /// Aspect ratios offered by Beautify after "as is".

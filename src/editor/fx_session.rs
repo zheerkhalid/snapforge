@@ -19,6 +19,7 @@ use super::selection::CanvasMap;
 use super::style::{self, ACCENT};
 use super::texture::{image_options, tile_to_color_image, TileRect};
 use crate::common::{Image, Point, Rect};
+use crate::draw::Geometry;
 use crate::effects::{
     self, Color, Orientation, SpotShape, SpotlightParams, StripParams, TransparencyMode, TransparencyParams,
     WatermarkParams,
@@ -172,7 +173,7 @@ enum SDrag {
 pub enum SessionOutcome {
     Open,
     Cancel,
-    Apply { name: String, run: Arc<dyn Fn(&Image) -> Image + Send + Sync> },
+    Apply { name: String, run: Arc<dyn Fn(&Image) -> Image + Send + Sync>, geometry: Option<Geometry> },
 }
 
 pub struct FxSession {
@@ -624,7 +625,22 @@ impl FxSession {
                 }
             }
         };
-        SessionOutcome::Apply { name, run }
+        SessionOutcome::Apply { name, run, geometry: self.geometry() }
+    }
+}
+
+impl FxSession {
+    /// A strip put in or cut out moves everything behind it.
+    fn geometry(&self) -> Option<Geometry> {
+        let vertical = self.strip.orientation == effects::Orientation::Vertical;
+        let len = if vertical { self.size.0 } else { self.size.1 };
+        let at = self.strip.position.min(len) as f32;
+        let size = self.strip.size as f32;
+        match self.kind {
+            FxKind::InsertStrip => Some(Geometry::InsertBand { vertical, at, size }),
+            FxKind::RemoveStrip => Some(Geometry::RemoveBand { vertical, at, size }),
+            _ => None,
+        }
     }
 }
 

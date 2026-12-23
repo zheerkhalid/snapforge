@@ -4,7 +4,7 @@
 use super::commands::ToolId;
 use super::document::{Document, TexDirty};
 use super::ext::{CanvasTool, ToolInput};
-use super::selection::{self, drag_rect, edge_drag_bounds, push_point, CanvasMap, Edge, Selection};
+use super::selection::{drag_rect, edge_drag_bounds, push_point, CanvasMap, Edge, Selection};
 use super::texture::{image_options, tile_to_color_image, ImageTextures, TileRect};
 use crate::common::Rect as IRect;
 use eframe::egui::{
@@ -457,7 +457,7 @@ fn handle_input(
             }
             Drag::Edge { bounds, .. } if bounds != doc.image.bounds() => {
                 let fill = background;
-                if doc.apply_image_edit("Resize Canvas", |img| selection::resize_canvas(img, bounds, fill)) {
+                if super::annot::layer::resize_canvas(doc, bounds, fill) {
                     // Keep the image where it was on screen.
                     doc.view.initialized = true;
                     doc.view.offset[0] += bounds.x as f32 * doc.view.zoom;

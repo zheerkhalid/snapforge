@@ -172,6 +172,8 @@ pub struct History {
     /// Steps that belong to the step recorded just before them (a crop moves the
     /// annotations in a second step): undone and redone together, listed once.
     linked: HashSet<u64>,
+    /// The next step is such a second half.
+    join: bool,
     tx: Sender<(u64, Option<Packed>)>,
     rx: Receiver<(u64, Option<Packed>)>,
     /// Called when a background compression finished (repaint request).
@@ -195,6 +197,7 @@ impl History {
             sync: false,
             in_flight: HashSet::new(),
             linked: HashSet::new(),
+            join: false,
             tx,
             rx,
             waker: None,
@@ -224,13 +227,9 @@ impl History {
     pub fn redo_names(&self) -> impl Iterator<Item = &str> {
         self.redo.iter().rev().filter(move |s| !self.linked.contains(&s.id)).map(|s| s.name.as_str())
     }
-    /// Join the newest step to the one before it.
-    pub fn link_top(&mut self) {
-        if self.undo.len() >= 2 {
-            if let Some(s) = self.undo.last() {
-                self.linked.insert(s.id);
-            }
-        }
+    /// Join the next recorded step to the newest one (`false`: it stands alone after all).
+    pub fn join_next(&mut self, on: bool) {
+        self.join = on;
     }
     /// The next undo is the second half of a pair: the step under it goes with it.
     pub fn undo_top_linked(&self) -> bool {
@@ -269,6 +268,10 @@ impl History {
     pub fn push(&mut self, name: &str, kind: StepKind, state_before: u64, state_after: u64) {
         let id = self.alloc_id();
         self.redo.clear();
+        // Before `maintain`, which must not drop one half to make room for the other.
+        if std::mem::take(&mut self.join) && !self.undo.is_empty() {
+            self.linked.insert(id);
+        }
         self.undo.push(Step { id, name: name.to_string(), kind, state_before, state_after });
         self.maintain();
     }
@@ -385,12 +388,18 @@ impl History {
 
     fn enforce_total_cap(&mut self) {
         // Always keep the most recent undo step, whatever its size.
+        // Linked steps go together: half of one would leave the annotations beside the
+        // picture. In `redo` the second half lies under the first.
         while self.total_bytes() > self.budget.total {
-            if self.redo.len() > 1 {
-                self.redo.remove(0);
-            } else if self.undo.len() > 1 {
-                let s = self.undo.remove(0);
-                log::debug!("editor: undo step \"{}\" dropped (history memory cap)", s.name);
+            let linked = |s: &&Step| self.linked.contains(&s.id);
+            let redo = 1 + self.redo.iter().take_while(linked).count();
+            let undo = 1 + self.undo.iter().skip(1).take_while(linked).count();
+            if self.redo.len() > redo {
+                self.redo.drain(..redo);
+            } else if self.undo.len() > undo {
+                for s in self.undo.drain(..undo) {
+                    log::debug!("editor: undo step \"{}\" dropped (history memory cap)", s.name);
+                }
             } else {
                 break;
             }

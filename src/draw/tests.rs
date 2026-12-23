@@ -127,7 +127,7 @@ pub(super) fn sample_base(w: u32, h: u32) -> Image {
 }
 
 /// Every object type and style, laid out on a 1600x1180 canvas.
-pub(super) fn showcase() -> (Image, Vec<Object>) {
+pub(crate) fn showcase() -> (Image, Vec<Object>) {
     let base = sample_base(1600, 1180);
     let mut s = Scene::new();
 

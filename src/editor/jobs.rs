@@ -3,12 +3,13 @@
 //! back through a channel drained each frame.
 
 use super::document::{DocId, ExportJob};
-use super::effects::{ApplyFn, EffectCtx, ParamValues};
+use super::effects::{ApplyFn, EffectCtx, GeometryFn, ParamValues};
 use super::fileops::{self, FileProps};
 use super::scan::{self, ScanError};
 use super::scan_post::{self, PostOptions};
 use crate::common::{Image, Rect};
 use crate::output;
+use crate::recorder::journal::unique_path;
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -35,6 +36,8 @@ pub enum JobResult {
         revision: u64,
         /// Close the tab once saved (Ctrl+W → Save).
         close_after: bool,
+        /// Where the annotations were auto-saved.
+        autosave: Option<PathBuf>,
         result: Result<(), String>,
     },
     Copied(Result<(), String>),
@@ -60,6 +63,8 @@ pub enum JobResult {
         name: String,
         target: EffectTarget,
         result: Image,
+        /// How the content moved (the annotations follow it).
+        geometry: Option<crate::draw::Geometry>,
     },
     /// A temp copy for "Edit With" was written (or the file is used directly).
     EditReady {
@@ -117,19 +122,40 @@ pub struct ProjectData {
     pub meta: crate::draw::Meta,
 }
 
+/// Files an auto-save of one document may replace.
+#[derive(Clone, Default)]
+pub struct OwnProjects {
+    /// The project the document was opened from or saved to.
+    pub project: Option<PathBuf>,
+    /// Where its last auto-save for the same image went.
+    pub autosave: Option<PathBuf>,
+}
+
 /// Write `data` next to `image_path` (same stem, `.sfcap`); if that folder is not
 /// writable, into `<settings>/autosave`. Returns where it went.
-pub fn autosave_project(image_path: &std::path::Path, data: &ProjectData) -> Result<PathBuf, String> {
+///
+/// Only the document's `own` files are replaced. Any other project of that name may be the
+/// only copy of someone's annotations, so this one gets a free name ("shot (2).sfcap").
+pub fn autosave_project(
+    image_path: &std::path::Path,
+    data: &ProjectData,
+    own: &OwnProjects,
+) -> Result<PathBuf, String> {
+    let save = |p: &std::path::Path| crate::draw::save_sfcap(p, &data.base, &data.objects, &data.meta);
+    if let Some(p) = own.autosave.as_ref().filter(|p| save(p).is_ok()) {
+        return Ok(p.clone());
+    }
     let next_to = image_path.with_extension(crate::draw::sfcap::EXTENSION);
-    match crate::draw::save_sfcap(&next_to, &data.base, &data.objects, &data.meta) {
-        Ok(()) => Ok(next_to),
+    let target = if own.project.as_ref() == Some(&next_to) { next_to } else { unique_path(&next_to) };
+    match save(&target) {
+        Ok(()) => Ok(target),
         Err(e) => {
             log::debug!("editor: auto-save next to the image failed ({e:#}); using the settings folder");
             let dir = crate::settings::dir().join("autosave");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let name = next_to.file_name().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("autosave.sfcap"));
-            let p = dir.join(name);
-            crate::draw::save_sfcap(&p, &data.base, &data.objects, &data.meta).map_err(|e| format!("{e:#}"))?;
+            let stem = image_path.file_stem().unwrap_or(std::ffi::OsStr::new("autosave"));
+            let p = unique_path(&dir.join(stem).with_extension(crate::draw::sfcap::EXTENSION));
+            save(&p).map_err(|e| format!("{e:#}"))?;
             Ok(p)
         }
     }
@@ -200,20 +226,24 @@ impl Jobs {
         path: PathBuf,
         revision: u64,
         close_after: bool,
-        project: Option<ProjectData>,
+        project: Option<(ProjectData, OwnProjects)>,
     ) {
         self.spawn("editor-save", move |j| {
             let t0 = std::time::Instant::now();
             let img = image.run();
             let result = output::save::save_image(&img, &path).map_err(|e| format!("{e:#}"));
             log::debug!("editor: saved {} in {:?}", path.display(), t0.elapsed());
-            if let (Ok(()), Some(p)) = (&result, project) {
-                match autosave_project(&path, &p) {
-                    Ok(at) => log::info!("editor: annotations auto-saved to {}", at.display()),
+            let mut autosave = None;
+            if let (Ok(()), Some((data, own))) = (&result, project) {
+                match autosave_project(&path, &data, &own) {
+                    Ok(at) => {
+                        log::info!("editor: annotations auto-saved to {}", at.display());
+                        autosave = Some(at);
+                    }
                     Err(e) => log::warn!("editor: annotation auto-save failed: {e}"),
                 }
             }
-            j.send(JobResult::Saved { doc, path, revision, close_after, result });
+            j.send(JobResult::Saved { doc, path, revision, close_after, autosave, result });
         });
     }
 
@@ -345,7 +375,7 @@ impl Jobs {
         name: String,
         source: Arc<Image>,
         target: EffectTarget,
-        apply: ApplyFn,
+        (apply, geometry): (ApplyFn, Option<GeometryFn>),
         values: ParamValues,
         background: [u8; 4],
     ) {
@@ -353,6 +383,8 @@ impl Jobs {
             let t0 = std::time::Instant::now();
             let ctx = EffectCtx { scale: 1.0, preview: false, background };
             let mut result = apply(&source, &values, &ctx);
+            let geometry =
+                geometry.and_then(|g| g((source.width, source.height), (result.width, result.height), &values, &ctx));
             // A freehand selection: blend through its mask (soft-edged masks blend partially).
             if let EffectTarget::Region(r, Some(mask)) = &target {
                 if (result.width, result.height) == (source.width, source.height)
@@ -364,7 +396,7 @@ impl Jobs {
                 }
             }
             log::debug!("editor: effect {name} took {:?}", t0.elapsed());
-            j.send(JobResult::EffectApplied { doc, name, target, result });
+            j.send(JobResult::EffectApplied { doc, name, target, result, geometry });
         });
     }
 

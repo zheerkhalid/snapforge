@@ -193,7 +193,7 @@ fn sfcap_roundtrip_through_the_editor_document() {
         meta: draw::Meta::new("test", "shot"),
     };
     // Auto-save lands next to the image with the same stem.
-    let saved = super::jobs::autosave_project(&image_path, &data).expect("autosave");
+    let saved = super::jobs::autosave_project(&image_path, &data, &Default::default()).expect("autosave");
     assert_eq!(saved, dir.join("shot.sfcap"));
     let (img, objs, meta) = draw::load_sfcap(&saved).expect("load");
     assert_eq!(img, *d.image);
@@ -436,4 +436,47 @@ fn clone_stamp_and_draw_tools_answer_the_size_gestures() {
     assert!(pencil.wants_alt_wheel() && !pencil.wants_wheel());
     let eraser = tools.iter().find(|t| t.id() == "draw.eraser").expect("eraser");
     assert!(eraser.wants_wheel(), "the plain wheel still resizes the eraser");
+}
+
+#[test]
+fn auto_save_leaves_a_project_that_is_not_its_own_alone() {
+    let dir = std::env::temp_dir().join(format!("snapforge-autosave-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let data = |x: f32| super::jobs::ProjectData {
+        base: std::sync::Arc::new(test_image(40, 30)),
+        objects: vec![rect_object(1, x)],
+        meta: draw::Meta::new("test", "shot"),
+    };
+    // Saved by hand, or from another picture called "shot".
+    let older = dir.join("shot.sfcap");
+    let a = data(1.0);
+    draw::save_sfcap(&older, &a.base, &a.objects, &a.meta).expect("older project");
+    let bytes = std::fs::read(&older).expect("read");
+
+    let shot = dir.join("shot.png");
+    let mut d = doc();
+    d.on_saved(shot.clone(), d.revision);
+    let at = super::jobs::autosave_project(&shot, &data(20.0), &d.own_projects(&shot)).expect("autosave");
+    assert!(std::fs::read(&older).expect("read") == bytes, "the older project was overwritten");
+    assert_eq!(at, dir.join("shot (2).sfcap"));
+
+    // Saving the same picture again updates that copy instead of making more of them.
+    d.autosaved = Some((shot.clone(), at.clone()));
+    let again = super::jobs::autosave_project(&shot, &data(25.0), &d.own_projects(&shot)).expect("autosave");
+    assert_eq!(again, at);
+    assert_eq!(draw::load_sfcap(&at).expect("load").1, data(25.0).objects);
+    // Saved under another name, it does not touch the copy of the first one.
+    let other = dir.join("other.png");
+    let next = super::jobs::autosave_project(&other, &data(5.0), &d.own_projects(&other)).expect("autosave");
+    assert_eq!(next, dir.join("other.sfcap"));
+    assert_eq!(draw::load_sfcap(&at).expect("load").1, data(25.0).objects);
+
+    // The project the document came from is its own.
+    let mut d = doc();
+    d.on_project_saved(older.clone(), d.revision);
+    let at = super::jobs::autosave_project(&shot, &data(7.0), &d.own_projects(&shot)).expect("autosave");
+    assert_eq!(at, older);
+    assert_eq!(draw::load_sfcap(&older).expect("load").1, data(7.0).objects);
+    let _ = std::fs::remove_dir_all(&dir);
 }

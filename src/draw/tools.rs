@@ -366,6 +366,7 @@ pub fn create(
                     tip: Pt::new(rect.x + rect.w * 0.2, rect.bottom() + 48.0),
                     width: opts.tail_width,
                 }),
+                rotation: 0.0,
             })
         }
         Tool::Line | Tool::Arrow | Tool::Curve | Tool::Polyline | Tool::Elbow => {

@@ -29,6 +29,8 @@ pub mod wasapi;
 pub mod webcam;
 
 #[cfg(test)]
+mod session_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::app::RecordTarget;
@@ -111,6 +113,9 @@ static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 /// First error that made the running recording useless to continue (see [`fail`]).
 static FAILURE: Mutex<Option<String>> = Mutex::new(None);
 static LEVEL: dsp::Level = dsp::Level::new();
+/// Tests that use STATE and SESSION run one at a time.
+#[cfg(test)]
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 /// Audio buffered before mixing, so late packets still land in place.
 const MIX_LATENCY: i64 = clock::HNS_PER_SEC / 10;
 
@@ -1069,6 +1074,7 @@ mod recovery_tests {
 
     #[test]
     fn nothing_to_finish_returns_at_once() {
+        let _one = TEST_LOCK.lock();
         assert!(finish_before_exit(Duration::from_secs(5)));
     }
 }

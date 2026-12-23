@@ -501,12 +501,15 @@ impl EditorApp {
                     }
                 }
             }
-            JobResult::Saved { doc, path, revision, close_after, result } => {
+            JobResult::Saved { doc, path, revision, close_after, autosave, result } => {
                 let Some(d) = self.tabs.get_mut(doc) else { return };
                 d.saving = false;
                 match result {
                     Ok(()) => {
                         d.on_saved(path.clone(), revision);
+                        if let Some(at) = autosave {
+                            d.autosaved = Some((path.clone(), at));
+                        }
                         let clean = !d.dirty;
                         remember_recent(&path);
                         self.toast(tf("notify-saved", &[("path", &path.display().to_string())]), false);
@@ -549,7 +552,7 @@ impl EditorApp {
                     self.stats.colors = Some(count);
                 }
             }
-            JobResult::EffectApplied { doc, name, target, result } => {
+            JobResult::EffectApplied { doc, name, target, result, geometry } => {
                 self.applying = None;
                 let base = self.applying_base.take();
                 let Some(d) = self.tabs.get_mut(doc) else { return };
@@ -558,17 +561,11 @@ impl EditorApp {
                     self.toast(tf("editor-effect-changed", &[("name", &name)]), true);
                     return;
                 }
-                let ok = match target {
-                    EffectTarget::Whole => d.commit_image(&name, result),
-                    EffectTarget::Region(r, mask) => {
-                        if (result.width as i32, result.height as i32) == (r.w, r.h) {
-                            d.commit_region(&name, r, &result, mask.as_deref().map(|m| m.as_slice()))
-                        } else {
-                            false
-                        }
-                    }
-                };
-                if !ok {
+                if geometry.is_some() {
+                    // A drag or text still being typed: finish it on the picture it was drawn on.
+                    annot::with_state(|s| s.finish_pending(d));
+                }
+                if !annot::layer::commit_effect(d, &name, target, result, geometry) {
                     self.toast(tf("editor-effect-nochange", &[("name", &name)]), false);
                 }
             }
@@ -643,6 +640,12 @@ impl EditorApp {
                 Ok(()) => {
                     if let Some(d) = self.tabs.get_mut(doc) {
                         d.on_project_saved(path.clone(), revision);
+                    }
+                    // Another tab's auto-save went to this file: it is not that tab's any more.
+                    for d in self.tabs.docs.iter_mut().filter(|d| d.id != doc) {
+                        if d.autosaved.as_ref().is_some_and(|(_, at)| *at == path) {
+                            d.autosaved = None;
+                        }
                     }
                     remember_recent(&path);
                     self.toast(tf("notify-saved", &[("path", &path.display().to_string())]), false);
@@ -1017,25 +1020,7 @@ impl EditorApp {
                 self.finish_draw();
                 if let Some(d) = self.tabs.active_mut() {
                     d.merge_floating();
-                    if let Some(sel) = d.selection.clone() {
-                        if d.apply_image_edit("Crop", |img| sel.extract(img)) {
-                            d.set_selection(None);
-                            // Annotations keep their place on the picture.
-                            let off = crate::draw::Pt::new(-sel.bounds.x as f32, -sel.bounds.y as f32);
-                            if d.has_annotations() && (off.x != 0.0 || off.y != 0.0) {
-                                let moved = annot::layer::edit(d, "Crop", |objs| {
-                                    for o in objs.iter_mut() {
-                                        crate::draw::translate(o, off);
-                                    }
-                                    true
-                                });
-                                // One Undo takes the crop and the move together.
-                                if moved {
-                                    d.link_last_step();
-                                }
-                            }
-                        }
-                    }
+                    annot::layer::crop(d);
                 }
             }
             Action::SendToNewTab => {
@@ -1347,7 +1332,15 @@ impl EditorApp {
         } else {
             self.applying = Some(doc_id);
             self.applying_base = Some(base);
-            self.jobs.effect(doc_id, def.label.clone(), source, target, def.apply.clone(), Default::default(), bg);
+            self.jobs.effect(
+                doc_id,
+                def.label.clone(),
+                source,
+                target,
+                (def.apply, def.geometry),
+                Default::default(),
+                bg,
+            );
         }
     }
 
@@ -1371,7 +1364,15 @@ impl EditorApp {
                 };
                 self.applying = Some(doc);
                 self.applying_base = Some(d.image.clone());
-                self.jobs.effect(doc, def.label.clone(), source, target, def.apply.clone(), values, background_color());
+                self.jobs.effect(
+                    doc,
+                    def.label.clone(),
+                    source,
+                    target,
+                    (def.apply, def.geometry),
+                    values,
+                    background_color(),
+                );
             }
         }
     }
@@ -1412,7 +1413,10 @@ impl EditorApp {
         // Pasted or moved pixels become part of the picture that is saved.
         d.merge_floating();
         d.saving = true;
-        let project = (d.has_annotations() && settings::get().draw.autosave_project).then(|| project_data(d)).flatten();
+        let project = (d.has_annotations() && settings::get().draw.autosave_project)
+            .then(|| project_data(d))
+            .flatten()
+            .map(|data| (data, d.own_projects(&path)));
         let img = d.export_job(false);
         self.jobs.save(id, img, path, d.revision, close_after, project);
     }
@@ -1822,7 +1826,7 @@ impl EditorApp {
         match fx.panel(ctx, self.hwnd) {
             SessionOutcome::Open => {}
             SessionOutcome::Cancel => self.fx = None,
-            SessionOutcome::Apply { name, run } => {
+            SessionOutcome::Apply { name, run, geometry } => {
                 let doc = fx.doc;
                 self.fx = None;
                 if let Some(d) = self.tabs.get_mut(doc) {
@@ -1835,7 +1839,7 @@ impl EditorApp {
                         name,
                         source,
                         EffectTarget::Whole,
-                        apply,
+                        (apply, geometry.map(|g| Arc::new(move |_, _, _: &_, _: &_| Some(g)) as _)),
                         Default::default(),
                         background_color(),
                     );

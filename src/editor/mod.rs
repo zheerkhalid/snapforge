@@ -47,6 +47,8 @@ mod ext;
 mod fileops;
 mod fx_install;
 mod fx_session;
+#[cfg(test)]
+mod geometry_tests;
 mod history;
 mod history_win;
 #[cfg(test)]

@@ -534,6 +534,10 @@ pub struct Text {
     pub radius: f32,
     /// Callout pointer.
     pub tail: Option<Tail>,
+    /// Degrees, clockwise, around the centre of the box (text along a path lies as the path
+    /// does and ignores it). Set when the picture under the text is turned.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rotation: f32,
 }
 
 impl Default for Text {
@@ -547,8 +551,13 @@ impl Default for Text {
             padding: 8.0,
             radius: 10.0,
             tail: None,
+            rotation: 0.0,
         }
     }
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

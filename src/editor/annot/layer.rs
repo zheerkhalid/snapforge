@@ -10,11 +10,13 @@
 //! until the objects, the base or the view change. When raster objects (blur, eraser,
 //! fill, pencil) exist, the layer also carries the effective base for the visible area.
 
+use super::super::document::Document;
 use super::super::ext::{DocOverlay, Flattener};
-use super::super::selection::CanvasMap;
+use super::super::jobs::EffectTarget;
+use super::super::selection::{self, CanvasMap};
 use super::super::texture::{image_options, tile_to_color_image, TileRect};
 use crate::common::{Image, Rect};
-use crate::draw::{self, Object, ObjectId, RasterCache, RenderOptions};
+use crate::draw::{self, Geometry, Object, ObjectId, RasterCache, RectF, RenderOptions};
 use eframe::egui::{self, pos2, Color32, TextureHandle};
 use std::any::Any;
 use std::sync::Arc;
@@ -248,14 +250,91 @@ pub fn replace_flattened(
 ) -> bool {
     let changed = doc.commit_image(name, image);
     if !flattened.is_empty() && !doc.busy() && doc.has_annotations() {
-        let removed = edit(doc, name, |objects| {
+        doc.join_next_step(changed);
+        edit(doc, name, |objects| {
             let n = objects.len();
             objects.retain(|o| !flattened.contains(&o.id));
             objects.len() != n
         });
-        if removed && changed {
-            doc.link_last_step();
-        }
+        doc.join_next_step(false);
     }
     changed
+}
+
+/// Move the annotations the way the picture just moved. `joined`: the pixels changed in the
+/// step before, and one Undo takes both back. With `within`, only the objects lying in that
+/// part of the picture move. Returns true if an annotation changed.
+fn follow(doc: &mut Document, name: &str, geometry: &Geometry, within: Option<RectF>, joined: bool) -> bool {
+    if !doc.has_annotations() {
+        return false;
+    }
+    let inside = |o: &Object| {
+        within.is_none_or(|r| {
+            let f = draw::edit::frame(o);
+            r.contains(f.tl()) && r.contains(f.br())
+        })
+    };
+    doc.join_next_step(joined);
+    let moved = edit(doc, name, |objects| {
+        objects.iter_mut().filter(|o| inside(o)).for_each(|o| draw::transform(o, geometry));
+        true
+    });
+    doc.join_next_step(false);
+    moved
+}
+
+/// Install the result of an effect and keep the annotations on the content, as one step.
+/// Returns false if nothing changed.
+pub fn commit_effect(
+    doc: &mut Document,
+    name: &str,
+    target: EffectTarget,
+    result: Image,
+    geometry: Option<Geometry>,
+) -> bool {
+    if doc.busy() || result.is_empty() {
+        return false;
+    }
+    let (changed, geometry, within) = match target {
+        EffectTarget::Whole => (doc.commit_image(name, result), geometry, None),
+        EffectTarget::Region(r, mask) => {
+            if (result.width as i32, result.height as i32) != (r.w, r.h) {
+                return false;
+            }
+            let changed = doc.commit_region(name, r, &result, mask.as_deref().map(|m| m.as_slice()));
+            // Mirrored inside the selection. Behind a freehand mask the parts do not match up.
+            let geometry = match geometry.filter(|_| mask.is_none()) {
+                Some(Geometry::FlipH { sum }) => Some(Geometry::FlipH { sum: sum + 2.0 * r.x as f32 }),
+                Some(Geometry::FlipV { sum }) => Some(Geometry::FlipV { sum: sum + 2.0 * r.y as f32 }),
+                _ => None,
+            };
+            (changed, geometry, Some(RectF::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32)))
+        }
+    };
+    let moved = geometry.is_some_and(|g| follow(doc, name, &g, within, changed));
+    changed || moved
+}
+
+/// Crop to the selection; the annotations keep their place on the picture.
+pub fn crop(doc: &mut Document) -> bool {
+    let Some(sel) = doc.selection.clone() else { return false };
+    if !doc.apply_image_edit("Crop", |img| sel.extract(img)) {
+        return false;
+    }
+    doc.set_selection(None);
+    follow(doc, "Crop", &shifted(sel.bounds), None, true);
+    true
+}
+
+/// More or less canvas around the picture: `bounds` in coordinates of the old one.
+pub fn resize_canvas(doc: &mut Document, bounds: Rect, fill: [u8; 4]) -> bool {
+    if !doc.apply_image_edit("Resize Canvas", |img| selection::resize_canvas(img, bounds, fill)) {
+        return false;
+    }
+    follow(doc, "Resize Canvas", &shifted(bounds), None, true);
+    true
+}
+
+fn shifted(bounds: Rect) -> Geometry {
+    Geometry::Move { dx: -bounds.x as f32, dy: -bounds.y as f32 }
 }

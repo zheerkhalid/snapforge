@@ -62,13 +62,16 @@ pub fn frame(obj: &Object) -> RectF {
     }
 }
 
-fn rotated_bounds(f: &Frame) -> RectF {
-    if f.rotation == 0.0 {
-        return f.rect;
+/// The upright box around `r` turned by `deg` around `c`.
+fn turned_bounds(r: RectF, c: Pt, deg: f32) -> RectF {
+    if deg == 0.0 {
+        return r;
     }
-    let c = f.rect.center();
-    let pts = f.rect.corners().map(|p| p.rotate_around(c, f.rotation));
-    RectF::bounding(&pts)
+    RectF::bounding(&r.corners().map(|p| p.rotate_around(c, deg)))
+}
+
+fn rotated_bounds(f: &Frame) -> RectF {
+    turned_bounds(f.rect, f.rect.center(), f.rotation)
 }
 
 /// Visual extent in image pixels (strokes, arrowheads, tails, connectors; not shadows).
@@ -83,6 +86,9 @@ pub fn bounds(obj: &Object) -> RectF {
                 TextFlow::Straight => g.frame.union(&g.ink),
                 _ => g.ink,
             };
+            if !matches!(t.flow, TextFlow::Path { .. }) {
+                r = turned_bounds(r, g.frame.center(), t.rotation);
+            }
             if let (Some(tail), TextFlow::Straight, false) = (t.tail, &t.flow, t.boxed == TextBox::None) {
                 r = r.union(&RectF::from_center(tail.tip, 1.0, 1.0));
             }
@@ -175,13 +181,14 @@ pub fn hits(obj: &Object, p: Pt, tol: f32) -> bool {
     match &obj.kind {
         Kind::Text(t) => {
             let g = text_geom(t, st);
+            let q = p.rotate_around(g.frame.center(), -t.rotation);
             match &t.flow {
                 TextFlow::Straight => {
-                    g.frame.inflate(tol).contains(p)
+                    g.frame.inflate(tol).contains(q)
                         || (t.boxed != TextBox::None
-                            && box_paths(t, g.frame).into_iter().any(|bp| near_or_inside(Some(bp), p, tol, true)))
+                            && box_paths(t, g.frame).into_iter().any(|bp| near_or_inside(Some(bp), q, tol, true)))
                 }
-                TextFlow::Arc { .. } => g.ink.inflate(tol).contains(p),
+                TextFlow::Arc { .. } => g.ink.inflate(tol).contains(q),
                 TextFlow::Path { points, .. } => {
                     g.ink.inflate(tol).contains(p)
                         && (points.len() < 2 || dist_to_polyline(p, points, false) <= st.font.px() + tol)
@@ -350,6 +357,13 @@ fn rotate_handle(out: &mut Vec<Handle>, f: &Frame, zoom: f32) {
     out.push(Handle { id: HandleId::Rotate, pos: p, kind: HandleKind::Rotate });
 }
 
+/// Text that was turned with the picture can be straightened again.
+fn text_knob(out: &mut Vec<Handle>, t: &Text, rect: RectF, zoom: f32) {
+    if t.rotation != 0.0 {
+        rotate_handle(out, &Frame { rect, rotation: t.rotation, ..Frame::default() }, zoom);
+    }
+}
+
 fn vertex_handles(out: &mut Vec<Handle>, pts: &[Pt], control: impl Fn(usize) -> bool) {
     for (i, p) in pts.iter().enumerate() {
         let kind = if control(i) { HandleKind::Control } else { HandleKind::Vertex };
@@ -364,14 +378,20 @@ pub fn handles(obj: &Object, zoom: f32) -> Vec<Handle> {
         Kind::Text(t) => match &t.flow {
             TextFlow::Path { points, .. } => vertex_handles(&mut out, points, |_| false),
             TextFlow::Arc { bend } => {
-                frame_handles(&mut out, t.rect, 0.0, &Dir::ALL);
+                frame_handles(&mut out, t.rect, t.rotation, &Dir::ALL);
                 let sag = bend * t.rect.w / 2.0;
                 let apex = Pt::new(t.rect.center().x, t.rect.center().y - sag / 2.0);
-                out.push(Handle { id: HandleId::Bend, pos: apex, kind: HandleKind::Special });
+                out.push(Handle {
+                    id: HandleId::Bend,
+                    pos: apex.rotate_around(t.rect.center(), t.rotation),
+                    kind: HandleKind::Special,
+                });
+                text_knob(&mut out, t, t.rect, zoom);
             }
             TextFlow::Straight => {
                 let f = frame(obj);
-                frame_handles(&mut out, f, 0.0, &Dir::ALL);
+                frame_handles(&mut out, f, t.rotation, &Dir::ALL);
+                text_knob(&mut out, t, f, zoom);
                 if let (Some(tail), false) = (t.tail, t.boxed == TextBox::None) {
                     out.push(Handle { id: HandleId::TailTip, pos: tail.tip, kind: HandleKind::Special });
                 }
@@ -498,6 +518,11 @@ pub fn drag_handle(obj: &mut Object, handle: HandleId, delta: Pt, c: &DragConstr
         | (HandleId::Resize(dir), Kind::Sticker(Sticker { frame: f, .. }))
         | (HandleId::Resize(dir), Kind::Image(Picture { frame: f, .. }))
         | (HandleId::Resize(dir), Kind::Cursor(Cursor { frame: f, .. })) => resize_frame(f, dir, delta, c),
+        (HandleId::Resize(dir), Kind::Text(t)) if t.rotation != 0.0 => {
+            let mut f = Frame { rect: old_frame, rotation: t.rotation, ..Frame::default() };
+            resize_frame(&mut f, dir, delta, c);
+            t.rect = f.rect;
+        }
         (HandleId::Resize(dir), Kind::Step(s)) => {
             let c2 = DragConstraints { keep_aspect: true, ..*c };
             let r = resize_rect(old_frame, dir, delta, &c2);
@@ -528,20 +553,21 @@ pub fn drag_handle(obj: &mut Object, handle: HandleId, delta: Pt, c: &DragConstr
             }
         }
         (HandleId::Rotate, kind) => {
-            let f = match kind {
-                Kind::Emoji(e) => &mut e.frame,
-                Kind::Sticker(s) => &mut s.frame,
-                Kind::Image(p) => &mut p.frame,
-                Kind::Cursor(cu) => &mut cu.frame,
+            let rotation = match kind {
+                Kind::Emoji(e) => &mut e.frame.rotation,
+                Kind::Sticker(s) => &mut s.frame.rotation,
+                Kind::Image(p) => &mut p.frame.rotation,
+                Kind::Cursor(cu) => &mut cu.frame.rotation,
+                Kind::Text(t) => &mut t.rotation,
                 _ => return,
             };
             let Some(pos) = current else { return };
             let target = pos + delta;
-            let mut a = (target - f.rect.center()).angle_deg() + 90.0;
+            let mut a = (target - old_frame.center()).angle_deg() + 90.0;
             if c.snap_angle {
                 a = (a / 15.0).round() * 15.0;
             }
-            f.rotation = normalize_deg(a);
+            *rotation = normalize_deg(a);
         }
         (HandleId::TailTip, Kind::Text(t)) => {
             if let Some(tail) = &mut t.tail {
@@ -550,8 +576,9 @@ pub fn drag_handle(obj: &mut Object, handle: HandleId, delta: Pt, c: &DragConstr
         }
         (HandleId::Bend, Kind::Text(t)) => {
             if let TextFlow::Arc { bend } = &mut t.flow {
-                let apex_y = current.map(|p| p.y).unwrap_or(t.rect.center().y) + delta.y;
-                let sag = 2.0 * (t.rect.center().y - apex_y);
+                let c = t.rect.center();
+                let apex = (current.unwrap_or(c) + delta).rotate_around(c, -t.rotation);
+                let sag = 2.0 * (c.y - apex.y);
                 *bend = (sag / (t.rect.w / 2.0).max(1.0)).clamp(-1.0, 1.0);
             }
         }
@@ -570,7 +597,7 @@ pub fn drag_handle(obj: &mut Object, handle: HandleId, delta: Pt, c: &DragConstr
     }
 }
 
-fn normalize_deg(a: f32) -> f32 {
+pub(super) fn normalize_deg(a: f32) -> f32 {
     let a = a.rem_euclid(360.0);
     if a > 180.0 {
         a - 360.0

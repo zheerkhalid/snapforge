@@ -181,7 +181,7 @@ fn ink_bounds(layout: &TextLayout, ts: &[Transform]) -> Option<RectF> {
     out
 }
 
-/// Box outline (+ tail) for a straight text object, all wound clockwise.
+/// Box outline (+ tail) for a straight text object, all wound clockwise, before its rotation.
 pub(crate) fn box_paths(t: &Text, frame: RectF) -> Vec<Path> {
     let mut out = Vec::new();
     let body = match t.boxed {
@@ -191,7 +191,9 @@ pub(crate) fn box_paths(t: &Text, frame: RectF) -> Vec<Path> {
         TextBox::Oval => path::ellipse_path(frame),
     };
     let Some(body) = body else { return out };
-    let tail = t.tail.filter(|tl| !frame.contains(tl.tip)).and_then(|tl| {
+    // The outline is built upright and turned when drawn; the tip is a spot on the picture.
+    let local = |tl: Tail| Tail { tip: tl.tip.rotate_around(frame.center(), -t.rotation), ..tl };
+    let tail = t.tail.map(local).filter(|tl| !frame.contains(tl.tip)).and_then(|tl| {
         // Wind the tail like the box so a non-zero fill gives their union.
         let box_area = path::flatten_path(&body, 1.0).first().map(|c| path::signed_area(c)).unwrap_or(1.0);
         tail_path(frame, tl, t.boxed, t.radius, box_area >= 0.0)
@@ -241,6 +243,14 @@ pub(crate) fn tail_path(frame: RectF, tail: Tail, boxed: TextBox, radius: f32, c
 
 pub(super) fn draw_text(pm: &mut Pixmap, t: &Text, st: &Style, ctx: &Ctx) {
     let g = text_geom(t, st);
+    let turned;
+    let ctx = if t.rotation != 0.0 && !matches!(t.flow, TextFlow::Path { .. }) {
+        let c = g.frame.center();
+        turned = Ctx { ts: ctx.ts.pre_concat(Transform::from_rotate_at(t.rotation, c.x, c.y)), ..*ctx };
+        &turned
+    } else {
+        ctx
+    };
     if t.flow == TextFlow::Straight && t.boxed != TextBox::None {
         let border = (st.width > 0.0).then_some((st.color, st.width, st.dash));
         fill_and_border_union(pm, &box_paths(t, g.frame), st.fill, border, ctx.ts);
